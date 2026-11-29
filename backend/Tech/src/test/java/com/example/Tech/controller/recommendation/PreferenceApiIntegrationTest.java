@@ -133,13 +133,15 @@ class PreferenceApiIntegrationTest {
                 "categoryIds", List.of(phones.getId(), laptops.getId(), phones.getId()),
                 "brandIds", List.of(brand.getId()),
                 "priceLevels", List.of("MID", "HIGH"),
-                "needIds", List.of(photo.getId(), office.getId())))
+                "needIds", List.of(photo.getId(), office.getId()),
+                "customRequirements", "Laptop dưới 25 triệu, RAM từ 16 GB"))
                 .andExpect(status().isOk()));
         assertThat(saved.get("answered").asBoolean()).isTrue();
         assertThat(ids(saved.get("categoryIds"))).containsExactly(phones.getId(), laptops.getId());
         assertThat(saved.get("priceLevels").get(0).asString()).isEqualTo("MID");
         assertThat(saved.get("priceLevels").get(1).asString()).isEqualTo("HIGH");
-        assertThat(preferenceRepository.findAllByUserIdOrderByIdAsc(customerId)).hasSize(7);
+        assertThat(saved.get("customRequirements").asString()).isEqualTo("Laptop dưới 25 triệu, RAM từ 16 GB");
+        assertThat(preferenceRepository.findAllByUserIdOrderByIdAsc(customerId)).hasSize(8);
 
         data(send(put("/api/v1/users/me/preferences"), customer, Map.of("categoryIds", List.of(laptops.getId())))
                 .andExpect(status().isOk()));
@@ -164,6 +166,9 @@ class PreferenceApiIntegrationTest {
         // "Văn phòng" belongs to laptops, which was not chosen
         send(put("/api/v1/users/me/preferences"), customer, Map.of(
                 "categoryIds", List.of(phones.getId()), "needIds", List.of(office.getId())))
+                .andExpect(status().isBadRequest());
+        send(put("/api/v1/users/me/preferences"), customer, Map.of(
+                "categoryIds", List.of(phones.getId()), "customRequirements", "x".repeat(501)))
                 .andExpect(status().isBadRequest());
 
         assertThat(preferenceRepository.findAllByUserIdOrderByIdAsc(customerId)).isEmpty();

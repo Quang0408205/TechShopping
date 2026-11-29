@@ -40,6 +40,15 @@ def catalog_frame() -> pd.DataFrame:
     created = datetime(2026, 10, 1)
     rows = [{"product_id": pid, "name": name, "category_id": cat, "category": CATEGORY_NAMES[cat], "brand": brand,
              "brand_id": BRAND_IDS[brand], "price": float(price), "variant_ram": ram, "variant_storage": storage,
+             "operating_system": ("macOS" if brand == "Apple" and cat == LAPTOP else
+                                  "Windows" if cat == LAPTOP else "iOS" if brand == "Apple" and cat == PHONE else ""),
+             "cpu_specs": {
+                 5: "Intel Core i7-1355U", 6: "AMD Ryzen 7 7730U", 7: "Apple M3",
+             }.get(pid, ""),
+             "gpu_specs": {
+                 5: "Intel Iris Xe Graphics", 6: "NVIDIA GeForce RTX 4060, 8 GB",
+                 7: "Apple GPU",
+             }.get(pid, ""),
              "is_active": active, "review_count": 0, "rating": 0.0, "updated_at": created, "created_at": created}
             for pid, name, cat, brand, price, ram, storage, active in CATALOG]
     return pd.DataFrame(rows).set_index("product_id", drop=False)

@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
 
 /**
  * One choice of a customer in the shopping-preference questionnaire (recommendations for a customer without any
- * activity yet). Exactly one of category, brand, need or price level is set (checked by the database).
+ * activity yet). Exactly one of category, brand, need, price level or free-text requirements is set (checked by the database).
  */
 @Entity
 @Table(name = "user_preferences")
@@ -44,6 +44,9 @@ public class UserPreference {
     @Enumerated(EnumType.STRING)
     @Column(name = "price_level", length = 10)
     private PriceLevel priceLevel;
+
+    @Column(name = "custom_requirements", length = 500)
+    private String customRequirements;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
@@ -74,6 +77,12 @@ public class UserPreference {
     public static UserPreference price(Long userId, PriceLevel level, LocalDateTime at) {
         UserPreference preference = new UserPreference(userId, at);
         preference.priceLevel = level;
+        return preference;
+    }
+
+    public static UserPreference customRequirements(Long userId, String requirements, LocalDateTime at) {
+        UserPreference preference = new UserPreference(userId, at);
+        preference.customRequirements = requirements;
         return preference;
     }
 }

@@ -62,6 +62,9 @@ public class PreferenceService {
         request.priceLevels().forEach(level -> rows.add(UserPreference.price(userId, level, now)));
         request.brandIds().forEach(id -> rows.add(UserPreference.brand(userId, id, now)));
         request.needIds().forEach(id -> rows.add(UserPreference.need(userId, id, now)));
+        if (request.customRequirements() != null) {
+            rows.add(UserPreference.customRequirements(userId, request.customRequirements(), now));
+        }
         preferenceRepository.deleteAllOfUser(userId);
         return toResponse(userId, preferenceRepository.saveAll(rows));
     }
@@ -72,7 +75,8 @@ public class PreferenceService {
         List<UserPreference> rows = preferenceRepository.findAllByUserIdOrderByIdAsc(userId);
         PreferenceRequest answers = new PreferenceRequest(
                 pick(rows, UserPreference::getCategoryId), pick(rows, UserPreference::getBrandId),
-                pick(rows, UserPreference::getPriceLevel), pick(rows, UserPreference::getNeedId));
+                pick(rows, UserPreference::getPriceLevel), pick(rows, UserPreference::getNeedId),
+                pick(rows, UserPreference::getCustomRequirements).stream().findFirst().orElse(null));
         return answers.categoryIds().isEmpty() ? Optional.empty() : Optional.of(answers);
     }
 
@@ -125,7 +129,8 @@ public class PreferenceService {
         List<Integer> categoryIds = pick(rows, UserPreference::getCategoryId);
         return new PreferenceResponse(!categoryIds.isEmpty(), interactionRepository.existsByUserId(userId),
                 categoryIds, pick(rows, UserPreference::getBrandId), pick(rows, UserPreference::getPriceLevel),
-                pick(rows, UserPreference::getNeedId));
+                pick(rows, UserPreference::getNeedId),
+                pick(rows, UserPreference::getCustomRequirements).stream().findFirst().orElse(null));
     }
 
     private static <T> List<T> pick(List<UserPreference> rows, Function<UserPreference, T> answer) {

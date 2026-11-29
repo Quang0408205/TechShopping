@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app import config
 from app.chatbot import agent
-from app.recommender.engine import Preferences, recommender, seconds_until_retrain
+from app.recommender.engine import BASIS_PREFERENCES, Preferences, recommender, seconds_until_retrain
 from app.recommender.evaluation import evaluation_job
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -65,10 +65,11 @@ class PreferencesBody(BaseModel):
     brand_ids: list[int] = Field(default_factory=list, alias="brandIds", max_length=100)
     price_levels: list[str] = Field(default_factory=list, alias="priceLevels", max_length=3)
     need_ids: list[int] = Field(default_factory=list, alias="needIds", max_length=50)
+    custom_requirements: str | None = Field(default="", alias="customRequirements", max_length=500)
 
     def to_preferences(self) -> Preferences:
         return Preferences(tuple(self.category_ids), tuple(self.brand_ids), tuple(self.price_levels),
-                           tuple(self.need_ids))
+                           tuple(self.need_ids), (self.custom_requirements or "").strip())
 
 
 class RecommendRequest(BaseModel):
@@ -76,6 +77,10 @@ class RecommendRequest(BaseModel):
     n: int = Field(default=8, ge=1, le=50)
     exclude_product_ids: list[int] = Field(default_factory=list, alias="excludeProductIds")
     preferences: PreferencesBody | None = None
+
+
+class RequirementsPreviewRequest(BaseModel):
+    custom_requirements: str = Field(default="", alias="customRequirements", max_length=500)
 
 
 class ProductRequest(BaseModel):
@@ -114,7 +119,25 @@ def recommend(request: RecommendRequest):
     preferences = request.preferences.to_preferences() if request.preferences else None
     items, basis = recommender.personal(request.user_id, request.n, request.exclude_product_ids,
                                         preferences=preferences)
-    return {**_items(items), "basis": basis}
+    response = {**_items(items), "basis": basis}
+    if basis == BASIS_PREFERENCES and preferences is not None:
+        analysis = recommender.analyze_requirements(preferences.custom_requirements)
+        categories = recommender.model.items.loc[
+            recommender.model.items["category_id"].isin(preferences.category_ids), "category"
+        ].dropna().astype(str).drop_duplicates()
+        response["requiredConstraints"] = list(dict.fromkeys(
+            [f"Danh mục: {name}" for name in categories] + analysis["recognized"]
+        ))
+        response["noMatchDiagnostics"] = (
+            recommender.preference_diagnostics(preferences, request.exclude_product_ids) if not items else []
+        )
+    return response
+
+
+@app.post("/requirements/preview", dependencies=[Depends(internal_only)])
+def preview_requirements(request: RequirementsPreviewRequest):
+    """Phân tích yêu cầu cục bộ để Backend hiển thị phần hiểu được và phần chưa hỗ trợ trước khi lưu."""
+    return recommender.analyze_requirements(request.custom_requirements.strip())
 
 
 @app.post("/similar", dependencies=[Depends(internal_only)])

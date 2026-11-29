@@ -1400,7 +1400,8 @@ function rememberViewedProduct(productId) {
 
 /*
  * POST /recommendations {type, productId?, size, preferences?} →
- *   {type, source: "AI" | "FALLBACK", basis, items: [{product, score, reason}]}.
+ *   {type, source: "AI" | "FALLBACK", basis, items: [{product, score, reason}], requiredConstraints?,
+ *    noMatchDiagnostics?}.
  * type: PERSONAL | SIMILAR | UPSELL | CROSS_SELL. Gửi token khi đã đăng nhập để danh sách được cá nhân hoá; khách chưa
  * đăng nhập gửi kèm câu trả lời bảng hỏi lưu ở trình duyệt (nếu có). options.guest = true: luôn hỏi như khách chưa
  * trả lời (danh sách phổ biến).

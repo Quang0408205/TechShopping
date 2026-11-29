@@ -1,6 +1,7 @@
 """Điểm quan tâm r(u,i), chuẩn hoá Min-Max và vector đặc trưng sản phẩm."""
 
 import math
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -66,6 +67,21 @@ def test_item_vectors_one_hot_and_normalised_within_category():
     # RAM / bộ nhớ đọc từ phiên bản ("1 TB" = 1024 GB)
     assert items.loc[6, "storage_gb"] == 1024
     assert items.loc[3, "ram_gb"] == 12
+
+
+def test_missing_numeric_specs_do_not_emit_numpy_or_pandas_warnings():
+    specs = pd.DataFrame(columns=["product_id", "spec_name", "spec_value"])
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        items, _ = build_item_features(catalog_frame(), specs)
+
+    numerical_warnings = [
+        warning for warning in caught
+        if issubclass(warning.category, (RuntimeWarning, FutureWarning))
+    ]
+    assert not numerical_warnings
+    assert items.loc[8, "ram_gb_norm"] == 0.0
 
 
 def test_time_decay_halves_the_score_after_one_half_life():

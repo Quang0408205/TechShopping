@@ -20,6 +20,8 @@ public record PreferenceResponse(
 
         List<PriceLevel> priceLevels,
 
-        List<Integer> needIds
+        List<Integer> needIds,
+
+        String customRequirements
 ) {
 }

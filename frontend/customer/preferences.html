@@ -83,6 +83,27 @@
                     <div id="needOptions"></div>
                 </fieldset>
 
+                <fieldset class="pref-step">
+                    <legend class="pref-step-head">
+                        <span class="pref-num" aria-hidden="true">5</span>
+                        <span class="pref-title">Bạn có yêu cầu nào khác không?</span>
+                        <span class="pref-optional">Không bắt buộc</span>
+                    </legend>
+                    <label class="pref-free-text-label" for="customRequirements">
+                        Mô tả thêm ngân sách, hãng, nhu cầu hoặc cấu hình bạn cần
+                    </label>
+                    <textarea class="pref-free-text" id="customRequirements" name="customRequirements" rows="3"
+                        maxlength="500"
+                        placeholder="Ví dụ: Laptop dưới 25 triệu, RAM từ 16 GB để học và chỉnh ảnh"></textarea>
+                    <div class="pref-requirements-preview" id="customRequirementsPreview" role="status"
+                        aria-live="polite" hidden></div>
+                    <p class="pref-hint">
+                        Hệ thống phân tích cục bộ hãng, danh mục, hệ điều hành, mức giá, nhu cầu, RAM, bộ nhớ, màn hình,
+                        camera, CPU và GPU. Chỉ lưu khi bạn xác nhận phần đã hiểu và không còn nội dung chưa nhận diện;
+                        mọi điều kiện trong mô tả đều bắt buộc.
+                    </p>
+                </fieldset>
+
                 <div class="pref-actions">
                     <p class="form-error" id="preferenceError" role="alert" hidden></p>
                     <button type="submit" class="btn btn-dark" id="preferenceSubmit">LƯU VÀ XEM GỢI Ý</button>

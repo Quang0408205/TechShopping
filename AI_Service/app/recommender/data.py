@@ -25,6 +25,17 @@ def load_products() -> pd.DataFrame:
                (select string_agg(v.ram, '|') from product_variants v where v.product_id = p.product_id) as variant_ram,
                (select string_agg(v.storage, '|') from product_variants v
                 where v.product_id = p.product_id) as variant_storage,
+               (select string_agg(distinct s.spec_value, ' | ' order by s.spec_value)
+                from product_specifications s
+                where s.product_id = p.product_id and s.spec_name = 'Hệ điều hành') as operating_system,
+               (select string_agg(distinct s.spec_value, ' | ' order by s.spec_value)
+                from product_specifications s
+                where s.product_id = p.product_id
+                  and s.spec_name in ('Công nghệ CPU', 'Loại CPU', 'Tốc độ CPU')) as cpu_specs,
+               (select string_agg(distinct s.spec_value, ' | ' order by s.spec_value)
+                from product_specifications s
+                where s.product_id = p.product_id
+                  and s.spec_name in ('Card đồ họa', 'Số nhân GPU', 'Hiệu năng xử lý AI (TOPS) - GPU')) as gpu_specs,
                coalesce(p.is_active, true) as is_active,
                coalesce(p.total_reviews, 0) as review_count,
                coalesce(p.rating, 0) as rating,

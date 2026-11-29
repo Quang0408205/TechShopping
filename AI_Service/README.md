@@ -153,9 +153,10 @@ AI_Service/
 | `exception/ErrorCode.java` | Sửa | `AI_SERVICE_UNAVAILABLE (503)`, `CHAT_SESSION_NOT_FOUND (404)` |
 | `resources/application.yml` | Sửa | Khối `app.ai` (base-url, internal-key, timeout) |
 | Test: `InteractionRecorderTest`, `RecommendationServiceTest`, `ChatServiceTest` | Mới | 15 unit test; sửa nhẹ 3 test cũ vì constructor có thêm tham số |
-| `entity/recommendation/UserPreference.java`, `PriceLevel.java`, `repository/recommendation/UserPreferenceRepository.java` | Mới (09/11) | Bảng `user_preferences`: câu trả lời bảng hỏi sở thích |
-| `service/recommendation/PreferenceService.java`, `controller/recommendation/PreferenceController.java` | Mới (09/11) | Lựa chọn của bảng hỏi; đọc / lưu câu trả lời (kiểm tra mã danh mục, hãng, nhu cầu thuộc danh mục đã chọn); `RecommendationService` gửi câu trả lời sang AI cho danh sách PERSONAL |
-| Test: `PreferenceApiIntegrationTest` + 3 test trong `RecommendationServiceTest` | Mới (09/11) | Lựa chọn công khai, lưu / thay câu trả lời, từ chối câu trả lời sai, cờ "đã có hành vi"; câu trả lời của tài khoản / trình duyệt được gửi sang AI |
+| `entity/recommendation/UserPreference.java`, `PriceLevel.java`, `repository/recommendation/UserPreferenceRepository.java` | Bảng `user_preferences`: lựa chọn và yêu cầu tự do cho bảng hỏi sở thích |
+| `service/recommendation/PreferenceService.java`, `controller/recommendation/PreferenceController.java` | Mới (09/11) | Lựa chọn của bảng hỏi; đọc / lưu câu trả lời; proxy phân tích yêu cầu tự do qua Backend |
+| `RequirementsPreviewRequest/Response.java`, `RecommendationService.java`, `AiRecommendationClient.java` | Sửa | Phân tích trước khi lưu; trả điều kiện bắt buộc và số lượng còn lại sau từng bộ lọc khi không có kết quả |
+| Test: `PreferenceApiIntegrationTest`, `RecommendationServiceTest` | Mới / sửa | Lựa chọn công khai, lưu / thay câu trả lời, phân tích yêu cầu, chặn fallback không an toàn |
 
 ### 3.3. Frontend (`frontend/`)
 
@@ -164,7 +165,7 @@ AI_Service/
 | `js/core/api.js` | `trackInteraction()` + tự gửi `CLICK` khi bấm vào thẻ sản phẩm bất kỳ |
 | `js/core/ui.js` | `fetchRecommendations()`, `renderRecommendationGrid()` (thẻ sản phẩm + dòng **lý do gợi ý**) |
 | `js/customer/recommendation.js` | 5 khu của trang Khuyến nghị lấy dữ liệu từ AI thay cho quy tắc tạm |
-| `customer/preferences.html`, `js/customer/preferences.js`, `css/customer/preferences.css` | Trang "Sở thích mua sắm" (bảng hỏi 4 câu); `js/core/api.js`: lưu câu trả lời của khách chưa đăng nhập, `pageAfterLogin()` chuyển khách mới tới bảng hỏi sau đăng ký / đăng nhập |
+| `customer/preferences.html`, `js/customer/preferences.js`, `css/customer/preferences.css` | Trang "Sở thích mua sắm" (các lựa chọn + mô tả yêu cầu tự do); `js/core/api.js`: lưu câu trả lời của khách chưa đăng nhập, `pageAfterLogin()` chuyển khách mới tới bảng hỏi sau đăng ký / đăng nhập |
 | `js/home.js`, `index.html` | Khu gợi ý ở trang chủ (ngay sau Flash sale) lấy 8 gợi ý PERSONAL từ AI khi khu này sắp vào màn hình: đã đăng nhập → "Gợi ý dành cho bạn" theo lịch sử, kèm lý do; chưa đăng nhập hoặc AI ngừng → đổi tiêu đề thành "Được quan tâm nhiều"; lỗi hoặc rỗng thì ẩn cả khu |
 | `js/customer/product-detail.js`, `customer/product-detail.html` | Gửi `VIEW`; thêm 3 khu Nâng cấp / Mua kèm / Tương tự; nhớ sản phẩm xem gần nhất |
 | `js/customer/chatbot.js` | Widget gọi chatbot AI: **chữ hiện dần** (đọc luồng SSE), dòng "Đang tra cứu…", **nút Xác nhận** cho thao tác đề xuất, giữ cuộc trò chuyện khi chuyển trang, **tự quay về chế độ từ khoá** khi AI ngừng |
@@ -261,6 +262,7 @@ Nay hệ thống **hỏi** khách rồi gợi ý theo câu trả lời (preferen
 | 2. Tầm giá | Phổ thông / Tầm trung / Cao cấp = phân khúc giá **trong từng danh mục** (phân vị 1/3, 2/3 như CBF) | Không |
 | 3. Hãng yêu thích | Các hãng có hàng ở những danh mục đã chọn, hãng nhiều sản phẩm trước | Không |
 | 4. Nhu cầu sử dụng | Bảng `needs` / `product_needs` (chơi game, chụp ảnh, học tập văn phòng, đồ hoạ…): điện thoại, laptop, máy tính bảng | Không |
+| 5. Yêu cầu thêm | Mô tả tự do tối đa 500 ký tự; xem trước phần đã hiểu/chưa hiểu; nhận diện hãng, danh mục, nhu cầu, ngân sách, RAM, bộ nhớ, màn hình, camera, hệ điều hành, CPU và GPU | Không |
 
 **Khi nào hỏi:** đăng ký / đăng nhập (kể cả Google) mà tài khoản chưa có hành vi và chưa trả lời → chuyển tới trang
 `customer/preferences.html` trước. Khu "Gợi ý dành cho bạn" (trang chủ, trang Khuyến nghị) hiện lời mời trả lời thay cho
@@ -271,15 +273,31 @@ danh sách khi chưa có cả hai. Khách chưa đăng nhập cũng trả lời 
 
 1. Ứng viên: sản phẩm đang bán thuộc danh mục đã chọn; bỏ ốp lưng, kính cường lực… theo đời máy (chưa biết khách dùng
    máy nào).
-2. `Score_Q(i) = (1 + Σ_q khớp_q(i)) / (1 + |Q_i|)`: số 1 là câu danh mục (ứng viên luôn khớp); `Q_i` là các câu khách
-   đã trả lời **và áp dụng được cho danh mục của i**: hãng (1 nếu đúng hãng đã chọn; chỉ tính khi khách chọn hãng có
-   bán ở danh mục này, nên chọn Samsung không trừ điểm laptop), tầm giá (1 nếu đúng phân khúc), nhu cầu (tỉ lệ nhu cầu
-   đã chọn của danh mục này mà sản phẩm đáp ứng).
-3. Mỗi danh mục xếp bằng MMR (λ = 0,7); bằng điểm thì ưu tiên **điểm đánh giá, rồi số lượt đánh giá của sản phẩm**
-   (thuộc tính sản phẩm), không dùng độ phổ biến tính từ hành vi khách khác. Sau đó lấy lần lượt từng vị trí của các
-   danh mục để danh mục nào đã chọn cũng có mặt.
-4. Lý do: *"Hợp với lựa chọn của bạn: Samsung · tầm trung · chụp ảnh, quay phim"*, hoặc *"Thuộc danh mục Laptop bạn
-   quan tâm"* khi chỉ khớp câu danh mục.
+2. Phần mô tả được phân tích cục bộ, không gọi LLM. Trước khi lưu, Backend proxy tới AI Service để hiện các điều kiện
+   nhận diện được và phần chưa hiểu; khách phải xác nhận phần đã hiểu. Nếu còn cụm chưa hỗ trợ, không lưu câu trả lời
+   cho tới khi khách sửa / xóa cụm đó. Hỗ trợ hãng, danh mục, nhu cầu, hệ điều hành, ngưỡng hoặc khoảng ngân sách,
+   RAM, dung lượng lưu trữ, kích thước màn hình, độ phân giải camera, tên một số dòng CPU (Core i, Core Ultra, Ryzen,
+   Apple M) và GPU (GeForce GTX/RTX, Radeon, Intel Arc).
+   Lần kiểm tra catalogue laptop đang bán: 455 sản phẩm có 454 giá trị `Công nghệ CPU` và 451 giá trị `Card đồ họa`;
+   vì vậy CPU/GPU được hỗ trợ dựa trên hai trường này, còn trường đếm nhân GPU không dùng làm điều kiện do dữ liệu thiếu
+   và không đồng nhất. Danh mục ghi trong mô tả cũng phải nằm trong loại khách đã chọn.
+3. Với sản phẩm i, gọi `Q_i` là các tiêu chí áp dụng được (không tính danh mục), `matched_Q(i) = 1 + số tiêu chí
+   trong Q_i mà i khớp`; số 1 là danh mục đã chọn (mọi ứng viên đều thuộc danh mục đó).
+   `Score_Q(i) = matched_Q(i) / (1 + |Q_i|)`. Hãng, phân khúc giá, từng nhu cầu, ngân sách và mỗi thông số được tính
+   là các tiêu chí riêng; tiêu chí không áp dụng cho danh mục thì bỏ qua.
+4. Mọi tiêu chí nhận diện được trong phần mô tả (danh mục, hãng, nhu cầu, ngân sách, thông số) là **điều kiện bắt buộc**;
+   chỉ xếp hạng sản phẩm đáp ứng tất cả. Phần chưa nhận diện được chặn việc lưu và cũng chặn kết quả AI nếu gặp câu trả
+   lời cũ; khi AI không sẵn sàng, Backend trả lỗi 503 thay vì đưa danh sách phổ biến không tuân theo yêu cầu. Nếu không
+   có sản phẩm phù hợp, API trả số lượng còn lại sau từng điều kiện (ví dụ `CPU i7: 3 → 1`, `GPU RTX 4060: 1 → 0`);
+   giao diện cho khách tự quay lại sửa / nới lỏng, không tự bỏ điều kiện. Các lựa chọn checkbox vẫn là sở thích để xếp hạng.
+   Sau khi lọc, xếp trước sản phẩm khớp
+   **nhiều tiêu chí hơn**. Nếu bằng số tiêu chí, dùng `Score_Q`; trong từng danh mục, nếu khách
+   chỉ chọn **Cao cấp** thì giá thực tế cao hơn được xếp trước, còn nếu chỉ chọn **Phổ thông** thì giá thấp hơn được xếp
+   trước. MMR (λ = 0,7) chỉ phân xử khi số tiêu chí, `Score_Q` và giá đều bằng nhau; lúc đó ưu tiên điểm đánh giá rồi số
+   lượt đánh giá, không dùng độ phổ biến từ hành vi khách khác. Các danh mục vẫn được xét theo lựa chọn của khách.
+5. Lý do nêu lựa chọn/thuộc tính khớp và số tiêu chí khớp, ví dụ *"Hợp với lựa chọn của bạn: Samsung · cao cấp ·
+   RAM ≥ 12GB · Khớp 4/4 tiêu chí"*. Nếu không tìm được sản phẩm khớp, giao diện nêu số lượng còn sau từng điều kiện
+   và cho khách tự quay lại điều chỉnh; hệ thống không tự nới lỏng yêu cầu.
 
 Từ lượt xem / thích / thêm giỏ / mua đầu tiên, gợi ý chuyển sang theo **hành vi thật** của khách (CBF, rồi Hybrid từ
 k = 2 lượt) như bảng trên. API trả thêm `basis`: `BEHAVIOR` / `PREFERENCES` / `POPULAR` để giao diện đổi tiêu đề.
@@ -485,7 +503,8 @@ Khách có thể nhờ trợ lý *"thêm iPhone 17e vào giỏ"* hoặc *"huỷ 
 | Phương thức | Endpoint | Quyền | Mô tả |
 |---|---|---|---|
 | POST | `/api/v1/interactions` | Đăng nhập | `{productId, type: "VIEW"\|"CLICK"}` → 204 |
-| POST | `/api/v1/recommendations` | Công khai (token tuỳ chọn) | `{type, productId?, size?, preferences?}` → `{type, source, basis, items:[{product, score, reason}]}`; `preferences`: câu trả lời bảng hỏi của khách chưa đăng nhập |
+| POST | `/api/v1/recommendations` | Công khai (token tuỳ chọn) | `{type, productId?, size?, preferences?}` → `{type, source, basis, items, requiredConstraints?, noMatchDiagnostics?}`; guest `preferences` được gửi kèm |
+| POST | `/api/v1/recommendations/requirements-preview` | Công khai | `{customRequirements}` → `{recognized, unrecognized, complete}`; phân tích qua Backend trước khi lưu |
 | GET | `/api/v1/recommendations/preference-options` | Công khai | Lựa chọn của bảng hỏi: danh mục đang bán, hãng (số sản phẩm), nhu cầu |
 | GET / PUT | `/api/v1/users/me/preferences` | Đã đăng nhập | Câu trả lời của tôi (`answered`, `hasActivity`) / lưu lại (thay toàn bộ; ít nhất 1 danh mục) |
 | POST | `/api/v1/admin/recommendations/train` | ADMIN | Huấn luyện lại ngay, trả thống kê |
@@ -513,7 +532,8 @@ curl -X POST http://localhost:8080/api/v1/recommendations \
 
 | Phương thức | Endpoint | Mô tả |
 |---|---|---|
-| POST | `/recommend` | `{userId?, n, excludeProductIds, preferences?}`: khuyến nghị cá nhân, trả thêm `basis` (BEHAVIOR / PREFERENCES / POPULAR) |
+| POST | `/recommend` | `{userId?, n, excludeProductIds, preferences?}`: khuyến nghị cá nhân; `basis`, điều kiện bắt buộc và chẩn đoán bộ lọc khi rỗng |
+| POST | `/requirements/preview` | `{customRequirements}`: phân tích cục bộ, trả phần nhận diện được và chưa hỗ trợ |
 | POST | `/similar` | `{productId, n}`: sản phẩm tương tự |
 | POST | `/upsell` | `{productId, userId?, n}` |
 | POST | `/cross-sell` | `{productId, userId?, n}` |
@@ -537,10 +557,11 @@ File `database/migrations/ai_recommendation.sql` (chạy lại nhiều lần v�
 | **`kb_chunks`** (mới) | Kho tri thức RAG: `doc_type`, `source`, `product_id`, `title`, `content`, `metadata jsonb`, `embedding vector(384)`; chỉ mục HNSW cosine |
 | Extension | `create extension vector` (pgvector) |
 
-Bảng hỏi sở thích (09/11/2026) dùng bảng **`user_preferences`** (migration `user_preferences.sql`, đã có trong
-`techshopping.sql`): mỗi dòng là một lựa chọn của khách, đúng một trong `category_id` / `brand_id` / `need_id` /
-`price_level` (LOW, MID, HIGH); khoá ngoại tới `users`, `categories`, `brands`, `needs`. Database đã có thì chạy
-migration này cho cả `techshopping` và `techshopping_test`.
+Bảng hỏi sở thích dùng bảng **`user_preferences`** (migration `user_preferences.sql` và
+`preference_custom_requirements.sql`; cột đã có trong `techshopping.sql`): mỗi dòng là một lựa chọn của khách, đúng
+một trong `category_id` / `brand_id` / `need_id` / `price_level` (LOW, MID, HIGH) / `custom_requirements`; khoá
+ngoại tới `users`, `categories`, `brands`, `needs`. Database đã có thì chạy migration
+`preference_custom_requirements.sql` cho cả `techshopping` và `techshopping_test`.
 
 ---
 
