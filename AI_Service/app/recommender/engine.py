@@ -1180,6 +1180,7 @@ class Recommender:
         matched = []
         if items["brand_id"].iloc[row] in brands:
             matched.append(str(items["brand"].iloc[row]))
+        segment = items["price_segment"].iloc[row]
         if segment in levels:
             matched.append(PRICE_LABELS[segment])
         for need in sorted(m.product_needs.get(row, frozenset()) & needs):
