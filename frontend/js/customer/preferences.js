@@ -15,6 +15,35 @@ const PRICE_LEVEL_CHOICES = [
 /* Hãng của các loại sản phẩm đã chọn: hiện trước các hãng nhiều sản phẩm nhất, còn lại sau nút "Xem thêm" */
 const BRANDS_SHOWN = 12;
 
+const NO_REQUIREMENTS_ANSWERS = new Set([
+    "khong",
+    "khong co",
+    "khong co gi",
+    "khong co gi them",
+    "khong co yeu cau",
+    "khong co yeu cau gi",
+    "khong co yeu cau them",
+    "khong co yeu cau gi them",
+    "khong co yeu cau nao",
+    "khong can",
+    "khong can gi",
+    "khong can them",
+    "khong can them gi",
+    "khong can gi them",
+    "khong them",
+    "khong them gi",
+    "khong them gi nua",
+    "khong yeu cau gi",
+    "khong yeu cau gi them",
+    "no",
+    "none",
+    "nothing",
+    "nothing else",
+    "no extra",
+    "no extra requirements",
+    "no additional requirements"
+]);
+
 
 document.addEventListener(
     "DOMContentLoaded",
@@ -309,6 +338,22 @@ document.addEventListener(
 
         });
 
+        function customRequirementsValue() {
+
+            const text = customRequirements.value.trim();
+            const normalized = text
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .toLowerCase()
+                .replace(/[.,!?;:]+/g, " ")
+                .replace(/\s+/g, " ")
+                .trim();
+
+            return NO_REQUIREMENTS_ANSWERS.has(normalized) ? "" : text;
+
+        }
+
+
         function queueRequirementsPreview() {
 
             clearTimeout(previewTimer);
@@ -317,7 +362,7 @@ document.addEventListener(
             requirementPreviewConfirmed = false;
             errorBox.hidden = true;
 
-            const text = customRequirements.value.trim();
+            const text = customRequirementsValue();
 
             if (!text) {
                 requirementsPreviewBox.hidden = true;
@@ -414,7 +459,7 @@ document.addEventListener(
                     .filter(function (level) { return chosen.priceLevels.has(level); }),
                 brandIds: Array.from(chosen.brandIds).filter(function (id) { return brandIds.has(id); }),
                 needIds: Array.from(chosen.needIds).filter(function (id) { return needIds.has(id); }),
-                customRequirements: customRequirements.value.trim()
+                customRequirements: customRequirementsValue()
             };
 
         }
