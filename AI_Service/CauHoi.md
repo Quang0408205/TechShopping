@@ -33,8 +33,8 @@ riêng Amazon là số 09/11/2026. Khi trả lời hãy luôn nói rõ **ngày �
 - LIKE (724 lượt trong phần học): có LIKE 0,0617 so với bỏ LIKE 0,0633, chênh −0,0015 (−0,0045 đến +0,0014), chưa đủ chắc chắn.
 - Cold-start (NDCG@10 theo số lượt m): m = 1: phổ biến 0,033 / CBF 0,166 / Hybrid 0,160; m = 3: 0,034 / 0,174 / 0,184; m = 12: 0,027 / 0,171 / 0,184.
 - Khách thật sự chỉ có 1 lượt (171 khách): CBF 0,0175 so với phổ biến 0,0153, ngang nhau.
-- Mua kèm (mô phỏng): HitRate@4 = 3,02% so với bán chạy nhất 6,03% (chưa đủ chắc chắn); 48% sản phẩm có danh sách mua kèm.
-- Nâng cấp: 98% sản phẩm có gợi ý, đắt hơn trung bình +10%.
+- Mua kèm (mô phỏng): HitRate@4 = 1,51% so với bán chạy nhất 6,03% (thấp hơn có ý nghĩa, KTC −8,54 đến −1,01 điểm %); 42% sản phẩm có danh sách mua kèm.
+- Nâng cấp: 7% sản phẩm có gợi ý (luật mới chỉ gợi ý khi thông số chứng minh được cải thiện), đắt hơn trung bình +16%.
 
 ### A2. Khuyến nghị trên dữ liệu thật (Amazon Reviews 2023, Cell Phones & Accessories, 20.000 khách, đo 09/11)
 
@@ -73,7 +73,7 @@ dữ liệu mẫu** (đơn không còn thuộc tài khoản kiểm thử), chatb
 
 ### A6. Kiểm thử
 
-- AI Service: **110 test pytest** đạt (không cần database).
+- AI Service: **113 test pytest** đạt (không cần database).
 - Backend: **922 / 922 JUnit** đạt (135 lớp).
 - Dữ liệu: 2.491 người dùng, ~4.491 sản phẩm, 16.644 / 2.508 / 5.831 hành vi huấn luyện / validation / kiểm thử. Huấn luyện ~7 giây.
 
@@ -120,7 +120,7 @@ mạnh sản phẩm giống món đã chọn. Đánh đổi: tăng Diversity, gi
 - **Cross-sell** = bán thêm sản phẩm **khác loại đi kèm** (máy → ốp, sạc, tai nghe). Ba nguồn liên quan:
   quan hệ khai báo (phụ kiện theo quy tắc, `strength`), cùng đơn `0,5 + 0,5·confidence`, cùng khách khác đơn `0,4 + 0,5·confidence`.
   Điểm cuối `0,6·related + 0,4·personal` (có đăng nhập). Phải qua bộ lọc tương thích `compat.compatible`.
-- **Upsell** = bán bản **tốt hơn**: cùng danh mục, giá cao hơn tối đa δ = 30%, không kém ở thông số nào, tốt hơn ít nhất một thông số hoặc cùng hãng.
+- **Upsell** = bán bản **tốt hơn**: cùng danh mục, giá cao hơn tối đa δ = 30%, không kém ở thông số nào, tốt hơn ít nhất một thông số có dữ liệu so sánh được (laptop thêm CPU / GPU); thiếu dữ liệu thì không gợi ý.
 - **Confidence** = P(B | A) = số đơn có cả A, B / số đơn có A. **Lift** = confidence / P(B) = mức mua cùng so với độc lập; lift > 1 là mua cùng nhiều hơn ngẫu nhiên.
 
 ### B7. Chỉ số đánh giá
@@ -246,7 +246,7 @@ bằng cách: chọn tuần tự từng nhóm (không dò lưới toàn bộ), b
 
 **Q17. Vì sao upsell chọn δ = 30%?**
 Là ngưỡng thiết kế: khách thường chấp nhận trả thêm tới khoảng 30% cho bản tốt hơn; trên 30% là sang phân khúc khác. **Không tuning**; có thể trả lời
-"là tham số cấu hình `UPSELL_DELTA`, đổi được". Đo thực tế: gợi ý đầu đắt hơn trung bình 10%.
+"là tham số cấu hình `UPSELL_DELTA`, đổi được". Đo thực tế (29/11): gợi ý đầu đắt hơn trung bình 16%.
 
 **Q18. Vì sao K = 50 ứng viên mỗi mô hình?**
 Đủ lớn để MMR và Hybrid có chỗ chọn, đủ nhỏ để tính nhanh. Là hằng số thiết kế (`CANDIDATES_K`), không tuning.
@@ -298,8 +298,8 @@ Cơ chế chạy đúng (trọng số 3, có test). Ngày 29/11 đã nạp lại
 **Q32. Vì sao khách chỉ có 1 lượt mà CBF không hơn danh sách phổ biến?**
 171 khách đó là khách mẫu chỉ có đúng 1 đơn hàng sinh ngẫu nhiên, không theo sở thích khách, nên CBF không có thông tin để học (0,0175 so với 0,0153, ngang nhau). Đây là giới hạn của dữ liệu giả; cần đo lại khi có hành vi thật. Với khách như vậy đã có bảng hỏi sở thích.
 
-**Q33. Mua kèm HitRate 3,02% thấp hơn bán chạy nhất 6,03%, vậy cross-sell vô dụng?**
-Không kết luận như vậy: (1) chênh lệch chưa đủ chắc chắn (KTC −7,0 đến +1,0 điểm %), chỉ 199 cặp; (2) đơn hàng mẫu **sinh ngẫu nhiên**, không có cặp mua cùng thật nên không thể thắng bán chạy; (3) HitRate không đo việc gợi ý **đúng đời máy, đúng cổng sạc** (do luật `compat` đảm bảo, có test riêng); (4) trên Amazon (đơn thật) cách đang dùng **hơn bán chạy có ý nghĩa** (2,16% so với 1,55%).
+**Q33. Mua kèm HitRate 1,51% thấp hơn bán chạy nhất 6,03%, vậy cross-sell vô dụng?**
+Không kết luận như vậy: (1) chênh lệch tuy có ý nghĩa thống kê trên dữ liệu mô phỏng (KTC −8,54 đến −1,01 điểm %) nhưng chỉ 199 cặp, và dò tham số 29/11 cũng không tìm được cách nào hơn; (2) đơn hàng mẫu **sinh ngẫu nhiên**, không có cặp mua cùng thật nên không thể thắng bán chạy; (3) HitRate không đo việc gợi ý **đúng đời máy, đúng cổng sạc** (do luật `compat` đảm bảo, có test riêng); (4) trên Amazon (đơn thật) cách đang dùng **hơn bán chạy có ý nghĩa** (2,16% so với 1,55%).
 
 **Q34. Bộ lọc ốp lưng theo đời máy không có trong đánh giá offline, vậy số liệu có đúng với hệ thống chạy thật không?**
 Số liệu offline là của mô hình **chưa có bộ lọc này**. Chạy thử ngày 09/11 với bộ lọc bật thì chỉ λ của MMR đổi (0,7 → 0,8). Đã ghi rõ trong README mục 11.
@@ -358,7 +358,7 @@ ALS nén thông tin vào vector ẩn nên xử lý được dữ liệu thưa v�
 Hybrid có CBF kéo về sản phẩm theo thuộc tính, MMR giảm lặp; bằng điểm thì ưu tiên theo phổ biến chỉ để **phá hoà**. Coverage 12–21% so với 0,4% của danh sách phổ biến. Thừa nhận: ALS vẫn nghiêng về sản phẩm có nhiều tương tác.
 
 **Q51. Upsell: vì sao "không kém ở thông số nào"?**
-Trước 11/11, 16–21% gợi ý nâng cấp lại kém hơn ở một thông số. "Nâng cấp" mà giảm RAM hay camera là sai nghĩa. Nay thông số cả hai cùng ghi không được kém, và phải tốt hơn ít nhất một thông số hoặc cùng hãng (đời mới / bản cao hơn).
+Trước 11/11, 16–21% gợi ý nâng cấp lại kém hơn ở một thông số. "Nâng cấp" mà giảm RAM hay camera là sai nghĩa. Nay thông số cả hai cùng ghi không được kém, và phải tốt hơn ít nhất một thông số; từ 29/11 hãng không còn là căn cứ, nên độ phủ giảm xuống 7%.
 
 **Q52. Cross-sell tránh gợi ý phi lý (camera IP mua kèm iPhone) thế nào?**
 Qua `compat.compatible`: phụ kiện đúng nhóm theo loại máy, ốp / kính đúng đời, cáp đúng cổng (Lightning chỉ iPhone ≤ 14), phụ kiện Apple chỉ với Apple, thiết bị gợi ý thiết bị khác chỉ **cùng hãng**. Khi đang xem phụ kiện chỉ gợi ý **máy** dùng được phụ kiện đó. Quét 868 thiết bị sau sửa: không còn cặp sai.
@@ -484,7 +484,7 @@ Mặc định **không**: khuyến nghị, embedding và LLM (Ollama) đều ch�
 Đã có PostgreSQL; pgvector cho vector + SQL + lọc metadata JSONB trong **một** hệ thống, 4.317 vector không cần dịch vụ riêng, giảm chi phí vận hành. Khi lên hàng triệu vector mới cần cân nhắc lại.
 
 **Q91. Có test không, bao nhiêu?**
-AI Service: 110 test pytest (không cần database, dữ liệu dựng tay), kiểm công thức bằng **ví dụ tính tay** (cosine, Hybrid, MMR, NDCG, nghiệm đóng ALS...). Backend: 922 test JUnit đạt. Hai lần đầu ra lỗi do database kiểm thử thiếu bảng `user_preferences` (27/11) và cột `custom_requirements` (29/11): lỗi môi trường, chạy migration thì đạt hết.
+AI Service: 113 test pytest (không cần database, dữ liệu dựng tay), kiểm công thức bằng **ví dụ tính tay** (cosine, Hybrid, MMR, NDCG, nghiệm đóng ALS...). Backend: 922 test JUnit đạt. Hai lần đầu ra lỗi do database kiểm thử thiếu bảng `user_preferences` (27/11) và cột `custom_requirements` (29/11): lỗi môi trường, chạy migration thì đạt hết.
 
 **Q92. Test đã bắt được lỗi thật nào chưa?**
 Có: khách có 1–4 lượt tương tác (chỉ dùng CBF) làm `/recommend` lỗi 500, nên khách mới luôn nhận danh sách dự phòng. Test phát hiện và sửa trong `engine.py`.
