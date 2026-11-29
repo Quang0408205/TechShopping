@@ -185,22 +185,15 @@ class RecommendationServiceTest {
     }
 
     @Test
-    void aiDown_upsellFallback_isSameCategoryAndStrictlyMoreExpensive() {
+    void aiDown_upsellFallback_doesNotClaimPriceAloneIsAnUpgrade() {
         when(aiClient.fetch(any(), any(), any(), anyInt(), anyList())).thenReturn(Optional.empty());
-        ProductResponse anchor = mock(ProductResponse.class);
-        when(anchor.categoryId()).thenReturn(4);
-        when(anchor.effectivePrice()).thenReturn(new BigDecimal("19990000"));
-        when(productService.getById(37L)).thenReturn(anchor);
-        PageResponse<ProductResponse> page = PageResponse.from(new PageImpl<>(List.of(product(5L))));
-        when(productService.search(any(), any(Pageable.class))).thenReturn(page);
 
         RecommendationResponse response = service.recommend(null, new RecommendationRequest(RecommendationType.UPSELL, 37L, 3));
 
         assertThat(response.source()).isEqualTo(RecommendationService.SOURCE_FALLBACK);
-        ArgumentCaptor<ProductSearchRequest> filter = ArgumentCaptor.forClass(ProductSearchRequest.class);
-        verify(productService).search(filter.capture(), any(Pageable.class));
-        assertThat(filter.getValue().categoryId()).isEqualTo(4);
-        assertThat(filter.getValue().minPrice()).isEqualByComparingTo("19990001");
+        assertThat(response.items()).isEmpty();
+        verify(productService, never()).getById(37L);
+        verify(productService, never()).search(any(), any(Pageable.class));
     }
 
     @Test

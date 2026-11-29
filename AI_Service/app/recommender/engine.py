@@ -164,6 +164,120 @@ def _contains_phrase(text: str, phrase: str) -> bool:
     return bool(re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", text))
 
 
+def _spec_string(value: object) -> str:
+    return "" if pd.isna(value) else str(value)
+
+
+def _numeric_closeness(values: np.ndarray, anchor: float, scale_values: np.ndarray) -> np.ndarray:
+    finite = scale_values[np.isfinite(scale_values)]
+    if finite.size == 0:
+        return np.full(len(values), 0.5)
+    span = finite.max() - finite.min()
+    if span == 0:
+        return (values == anchor).astype(float)
+    return np.clip(1 - np.abs(values - anchor) / span, 0, 1)
+
+
+def _compare_cpu_specs(anchor: str, candidate: str) -> int | None:
+    """Compare only identical CPU descriptions or Apple chips of the same family and tier."""
+    left, right = _normalize_spec_text(anchor), _normalize_spec_text(candidate)
+    if not left or not right:
+        return None
+    if left == right:
+        return 0
+
+    pattern = re.compile(r"\bapple\s+([am])\s*(\d+)\s*(pro|max|ultra)?\b")
+    anchor_models, candidate_models = pattern.findall(left), pattern.findall(right)
+    if len(anchor_models) != 1 or len(candidate_models) != 1:
+        return None
+    anchor_family, anchor_generation, anchor_tier = anchor_models[0]
+    candidate_family, candidate_generation, candidate_tier = candidate_models[0]
+    if (anchor_family, anchor_tier) != (candidate_family, candidate_tier):
+        return None
+    return (int(candidate_generation) > int(anchor_generation)) - (
+        int(candidate_generation) < int(anchor_generation)
+    )
+
+
+def _compare_gpu_specs(anchor: str, candidate: str) -> int | None:
+    """Compare identical GPU descriptions or RTX/GTX tiers within the same generation."""
+    left, right = _normalize_spec_text(anchor), _normalize_spec_text(candidate)
+    if not left or not right:
+        return None
+    if left == right:
+        return 0
+
+    pattern = re.compile(r"\b(rtx|gtx)\s*(\d{4})\s*(ti|super)?\b")
+    anchor_models, candidate_models = pattern.findall(left), pattern.findall(right)
+    if len(anchor_models) != 1 or len(candidate_models) != 1:
+        return None
+    anchor_series, anchor_model, anchor_variant = anchor_models[0]
+    candidate_series, candidate_model, candidate_variant = candidate_models[0]
+    anchor_model, candidate_model = int(anchor_model), int(candidate_model)
+    if anchor_series != candidate_series or anchor_model // 100 != candidate_model // 100:
+        return None
+    if anchor_model % 100 == candidate_model % 100 and anchor_variant != candidate_variant:
+        return None
+    anchor_rank = (anchor_model % 100, anchor_variant)
+    candidate_rank = (candidate_model % 100, candidate_variant)
+    if anchor_rank == candidate_rank:
+        return 0
+    return 1 if candidate_rank > anchor_rank else -1
+
+
+def _similarity_cpu_specs(anchor: str, candidate: str) -> float:
+    left, right = _normalize_spec_text(anchor), _normalize_spec_text(candidate)
+    if not left or not right:
+        return 0.5
+    if left == right:
+        return 1.0
+
+    apple_pattern = re.compile(r"\bapple\s+([am])\s*(\d+)\s*(pro|max|ultra)?\b")
+    anchor_apple, candidate_apple = apple_pattern.findall(left), apple_pattern.findall(right)
+    if len(anchor_apple) == 1 and len(candidate_apple) == 1:
+        family_a, generation_a, tier_a = anchor_apple[0]
+        family_b, generation_b, tier_b = candidate_apple[0]
+        if (family_a, tier_a) == (family_b, tier_b):
+            return max(0.0, 1 - 0.15 * abs(int(generation_a) - int(generation_b)))
+
+    family_patterns = (
+        (r"\bamd\s+ryzen\s+([3579])\b", "amd ryzen"),
+        (r"\bintel\s+core\s+ultra\s+([579])\b", "intel core ultra"),
+        (r"\bintel\s+core\s+i([3579])\b", "intel core"),
+    )
+    for pattern, family in family_patterns:
+        anchor_match, candidate_match = re.search(pattern, left), re.search(pattern, right)
+        if anchor_match and candidate_match:
+            return 0.75 if anchor_match.group(1) == candidate_match.group(1) and family in left and family in right else 0.25
+    return 0.25
+
+
+def _similarity_gpu_specs(anchor: str, candidate: str) -> float:
+    left, right = _normalize_spec_text(anchor), _normalize_spec_text(candidate)
+    if not left or not right:
+        return 0.5
+    if left == right:
+        return 1.0
+
+    pattern = re.compile(r"\b(rtx|gtx)\s*(\d{4})\s*(ti|super)?\b")
+    anchor_models, candidate_models = pattern.findall(left), pattern.findall(right)
+    if len(anchor_models) == 1 and len(candidate_models) == 1:
+        series_a, model_a, variant_a = anchor_models[0]
+        series_b, model_b, variant_b = candidate_models[0]
+        model_a, model_b = int(model_a), int(model_b)
+        if series_a == series_b and model_a // 100 == model_b // 100:
+            tier_difference = abs(model_a % 100 - model_b % 100)
+            if tier_difference == 0:
+                return 0.9 if variant_a != variant_b else 0.95
+            return max(0.0, 1 - tier_difference / 60)
+        return 0.25
+    if "intel arc" in left and "intel arc" in right:
+        return 0.6
+    if "radeon" in left and "radeon" in right:
+        return 0.6
+    return 0.25
+
+
 def _money_value(amount: str, unit: str) -> float:
     value = float(amount.replace(",", "."))
     if unit in {"trieu", "tr", "m"}:
@@ -1116,26 +1230,69 @@ class Recommender:
         if product_id not in m.index:
             return []
         i = m.index[product_id]
-        sims = m.vectors @ m.vectors[i]
         same_category = m.items["category_id"].to_numpy() == m.items["category_id"].iloc[i]
         candidates = np.flatnonzero(m.valid & same_category)
         candidates = self._same_accessory_kind(i, candidates[candidates != i])
-        order = self._rank(candidates, sims[candidates])[:n]
-        return [Recommendation(m.items.index[candidates[p]], sims[candidates[p]],
+        score = self._similar_scores(i, candidates)
+        order = self._rank(candidates, score)[:n]
+        return [Recommendation(m.items.index[candidates[p]], score[p],
                                self._reason_similar(candidates[p], i)) for p in order]
+
+    def _similar_scores(self, anchor: int, candidates: np.ndarray) -> np.ndarray:
+        """Pairwise similarity without the constant same-category one-hot dominating the score."""
+        items = self.model.items
+        price = items["price_norm"].to_numpy(float)
+        price_similarity = np.clip(1 - np.abs(price[candidates] - price[anchor]), 0, 1)
+
+        brands = items["brand"].fillna("Unknown").astype(str).to_numpy()
+        normalized_brands = np.array([brand.strip().casefold() for brand in brands])
+        known_brand = (normalized_brands != "") & (normalized_brands != "unknown")
+        brand_similarity = np.where(
+            known_brand[candidates] & known_brand[anchor],
+            (normalized_brands[candidates] == normalized_brands[anchor]).astype(float),
+            0.5,
+        )
+
+        spec_total = np.zeros(len(candidates))
+        spec_count = np.zeros(len(candidates))
+        category_rows = items["category_id"].to_numpy() == items["category_id"].iloc[anchor]
+        for feature in NUMERIC_FEATURES:
+            raw_column = f"{feature}_raw"
+            if raw_column not in items:
+                continue
+            raw = items[raw_column].to_numpy(float)
+            category_values = raw[category_rows]
+            if not np.isfinite(category_values).any():
+                continue
+            comparable = np.isfinite(raw[candidates]) & np.isfinite(raw[anchor])
+            closeness = np.full(len(candidates), 0.5)
+            closeness[comparable] = _numeric_closeness(
+                raw[candidates][comparable], raw[anchor], category_values
+            )
+            spec_total += closeness
+            spec_count += 1
+        if str(items["category"].iloc[anchor]).strip().casefold() == "laptop":
+            for field, similarity in (
+                ("cpu_specs", _similarity_cpu_specs),
+                ("gpu_specs", _similarity_gpu_specs),
+            ):
+                if field not in items:
+                    continue
+                anchor_spec = _spec_string(items[field].iloc[anchor])
+                for position, row in enumerate(candidates):
+                    spec_total[position] += similarity(anchor_spec, _spec_string(items[field].iloc[row]))
+                    spec_count[position] += 1
+        spec_similarity = np.divide(
+            spec_total, spec_count, out=np.full(len(candidates), 0.5), where=spec_count > 0
+        )
+        return 0.25 * price_similarity + 0.65 * spec_similarity + 0.10 * brand_similarity
 
     # ---------- Upselling (3.5.6 a) ----------
 
     def upsell(self, product_id: int, user_id: int | None = None, n: int = 4) -> list[Recommendation]:
         """
-        Bản cao hơn của sản phẩm đang xem. Ứng viên phải cùng danh mục, đang bán, đắt hơn tối đa δ = 30%, và:
-          - thiết bị có thông số (RAM, bộ nhớ, camera): không kém hơn ở thông số nào mà cả hai cùng ghi, đồng thời
-            tốt hơn ít nhất một thông số, hoặc cùng hãng (đời mới hơn / bản cao hơn cùng dòng, như iPhone 17 Pro Max
-            → iPhone 18 Pro Max). Trước 11/11/2026 chỉ cần một thông số tốt hơn, nên iPad mini 7 (RAM 8 GB) được
-            gợi ý iPad 10 (RAM 4 GB) vì bộ nhớ lớn hơn;
-          - phụ kiện: cùng loại (sạc → sạc, tai nghe → tai nghe), ốp lưng / kính cường lực cùng đời máy. Trước đó
-            danh mục Phụ kiện chỉ xét giá, nên ốp lưng được gợi ý "nâng cấp" lên camera IP, loa Bluetooth;
-          - danh mục không có thông số (đồng hồ thời trang) chỉ xét giá.
+        Bản cao hơn phải có thông số chứng minh được cải thiện; giá và hãng không phải căn cứ nâng cấp.
+        Laptop cần CPU/GPU có thể so sánh được. Khi thiếu hoặc không so sánh được dữ liệu, không gợi ý.
         """
         m = self.model
         if product_id not in m.index:
@@ -1149,11 +1306,34 @@ class Recommender:
         mask[i] = False
 
         raw = items[[f + "_raw" for f in ("ram_gb", "storage_gb", "camera_mp")]].to_numpy(float)
-        if not np.all(np.isnan(raw[i])):
-            diff = np.nan_to_num(raw - raw[i], nan=0.0)    # một bên không ghi thông số đó → không so
-            brand = items["brand"].to_numpy()
-            same_brand = (brand == brand[i]) & (brand[i] != "Unknown")
-            mask &= ~(diff < 0).any(axis=1) & ((diff > 0).any(axis=1) | same_brand)
+        is_laptop = str(items["category"].iloc[i]).strip().casefold() == "laptop"
+        if is_laptop and not {"cpu_specs", "gpu_specs"}.issubset(items.columns):
+            return []
+        for row in np.flatnonzero(mask):
+            improved = False
+            comparable = True
+            for anchor_value, candidate_value in zip(raw[i], raw[row]):
+                if pd.isna(anchor_value) or pd.isna(candidate_value):
+                    if pd.isna(anchor_value) != pd.isna(candidate_value):
+                        comparable = False
+                        break
+                    continue
+                if candidate_value < anchor_value:
+                    comparable = False
+                    break
+                improved |= candidate_value > anchor_value
+
+            if comparable and is_laptop:
+                for field, compare in (("cpu_specs", _compare_cpu_specs), ("gpu_specs", _compare_gpu_specs)):
+                    anchor_spec = _spec_string(items[field].iloc[i])
+                    candidate_spec = _spec_string(items[field].iloc[row])
+                    comparison = compare(anchor_spec, candidate_spec)
+                    if comparison is None or comparison < 0:
+                        comparable = False
+                        break
+                    improved |= comparison > 0
+            if not comparable or not improved:
+                mask[row] = False
 
         candidates = self._same_accessory_kind(i, np.flatnonzero(mask))
         if candidates.size == 0:
@@ -1166,6 +1346,7 @@ class Recommender:
     # ---------- Cross-selling (3.5.6 b) ----------
 
     def cross_sell(self, product_id: int, user_id: int | None = None, n: int = 4) -> list[Recommendation]:
+        """Blend compatible declared relations and behavior, discounting weaker cross-buyer evidence."""
         m = self.model
         if product_id not in m.index:
             return []
@@ -1175,16 +1356,26 @@ class Recommender:
         for row in declared.itertuples():
             relevance[int(row.related_product_id)] = (float(row.strength), ACCESSORY_REASON)
         for j, confidence, lift in m.co_purchase.get(product_id, []):
-            score = min(1.0, 0.5 + 0.5 * confidence)
+            lift_score = np.clip(np.log1p(max(lift, 1.0)) / np.log(5), 0, 1)
+            score = 0.45 + 0.25 * confidence + 0.10 * lift_score
             if score > relevance.get(j, (0, ""))[0]:
                 relevance[j] = (score, "Thường được mua cùng sản phẩm này")
+        anchor_row = m.index[product_id]
+        anchor_is_accessory = (
+            "category" in m.items and m.items["category"].iloc[anchor_row] == ACCESSORY_CATEGORY
+        )
         for j, confidence, lift in getattr(m, "co_buyers", {}).get(product_id, []):
-            score = min(1.0, 0.4 + 0.5 * confidence)    # cùng khách, không cùng đơn: bằng chứng yếu hơn một chút
+            if (anchor_is_accessory and j in m.index
+                    and m.items["category"].iloc[m.index[j]] != ACCESSORY_CATEGORY):
+                continue
+            lift_score = np.clip(np.log1p(max(lift, 1.0)) / np.log(5), 0, 1)
+            # "Khách mua A cũng mua B" là bằng chứng yếu hơn việc xuất hiện trong cùng một đơn.
+            score = 0.25 + 0.25 * confidence + 0.10 * lift_score
             if score > relevance.get(j, (0, ""))[0]:
                 relevance[j] = (score, "Khách mua sản phẩm này cũng mua")
 
         pairs = [(m.index[j], s, why) for j, (s, why) in relevance.items() if j in m.index and m.valid[m.index[j]]
-                 and (why == ACCESSORY_REASON or self._fits(m.index[product_id], m.index[j]))]
+                 and self._fits(m.index[product_id], m.index[j])]
         if not pairs:
             return []
         candidates = np.array([p[0] for p in pairs])
@@ -1252,15 +1443,47 @@ class Recommender:
 
     def _reason_similar(self, row, anchor) -> str:
         items = self.model.items
-        parts = []
-        if items["brand"].iloc[row] == items["brand"].iloc[anchor]:
-            parts.append("Cùng hãng " + str(items["brand"].iloc[row]))
-        if items["price_segment"].iloc[row] == items["price_segment"].iloc[anchor]:
-            parts.append("cùng tầm giá")
-        if not parts:
-            return "Cấu hình tương tự"
-        text = ", ".join(parts)
-        return text[0].upper() + text[1:]
+        similar_specs = []
+        category_rows = items["category_id"].to_numpy() == items["category_id"].iloc[anchor]
+        for feature, label in (
+            ("ram_gb", "RAM"),
+            ("storage_gb", "bộ nhớ"),
+            ("screen_inch", "màn hình"),
+            ("camera_mp", "camera"),
+        ):
+            raw_column = f"{feature}_raw"
+            if raw_column not in items:
+                continue
+            anchor_value, row_value = items[raw_column].iloc[anchor], items[raw_column].iloc[row]
+            if pd.isna(anchor_value) or pd.isna(row_value):
+                continue
+            raw = items[raw_column].to_numpy(float)
+            closeness = _numeric_closeness(
+                np.array([row_value]), anchor_value, raw[category_rows]
+            )[0]
+            if closeness >= 0.75:
+                similar_specs.append(label)
+        if str(items["category"].iloc[anchor]).strip().casefold() == "laptop":
+            for field, label, similarity in (
+                ("cpu_specs", "CPU", _similarity_cpu_specs),
+                ("gpu_specs", "GPU", _similarity_gpu_specs),
+            ):
+                if field in items and similarity(
+                    _spec_string(items[field].iloc[anchor]), _spec_string(items[field].iloc[row])
+                ) >= 0.75:
+                    similar_specs.append(label)
+
+        if similar_specs:
+            reason = "Thông số tương đồng: " + ", ".join(similar_specs)
+        else:
+            reason = "Sản phẩm gần nhất trong cùng danh mục"
+        brand = _spec_string(items["brand"].iloc[row])
+        anchor_brand = _spec_string(items["brand"].iloc[anchor])
+        if brand.casefold() == anchor_brand.casefold() and brand.strip().casefold() not in {"", "unknown"}:
+            reason += f" · cùng hãng {brand}"
+        if abs(items["price_norm"].iloc[row] - items["price_norm"].iloc[anchor]) <= 0.25:
+            reason += " · tầm giá gần nhau"
+        return reason
 
     def _reason_upsell(self, row, anchor) -> str:
         items = self.model.items
@@ -1269,6 +1492,24 @@ class Recommender:
             a, b = items[feature + "_raw"].iloc[anchor], items[feature + "_raw"].iloc[row]
             if pd.notna(a) and pd.notna(b) and b > a:
                 better.append(f"{label} {b:g}{'MP' if feature == 'camera_mp' else 'GB'}")
+        for field, compare, label in (
+            ("cpu_specs", _compare_cpu_specs, "CPU"),
+            ("gpu_specs", _compare_gpu_specs, "GPU"),
+        ):
+            if field not in items:
+                continue
+            a, b = _spec_string(items[field].iloc[anchor]), _spec_string(items[field].iloc[row])
+            if compare(a, b) == 1:
+                model = re.search(
+                    r"\b(?:apple\s+)?(?:[am]\s*\d+\s*(?:pro|max|ultra)?|(?:rtx|gtx)\s*\d{4}\s*(?:ti|super)?)\b",
+                    _normalize_spec_text(b),
+                )
+                if model:
+                    model_name = " ".join(
+                        part.upper() if part in {"rtx", "gtx"} else part.capitalize()
+                        for part in model.group(0).split()
+                    )
+                    better.append(f"{label} {model_name}")
         extra = f"{items['price'].iloc[row] - items['price'].iloc[anchor]:,.0f}".replace(",", ".")
         text = "Nâng cấp " + ", ".join(better) if better else "Phiên bản cao cấp hơn"
         return f"{text}, chỉ thêm {extra}đ"
