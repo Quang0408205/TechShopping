@@ -23,8 +23,15 @@ public class AiRecommendationClient {
     public record Item(Long productId, BigDecimal score, String reason) {
     }
 
-    /** PERSONAL list and what it is based on: BEHAVIOR, PREFERENCES (questionnaire answers) or POPULAR. */
-    public record PersonalList(List<Item> items, String basis) {
+    /** PERSONAL list, basis, mandatory requirements and diagnostics for an empty questionnaire result. */
+    public record PersonalList(List<Item> items, String basis, List<String> requiredConstraints,
+                               List<String> noMatchDiagnostics) {
+        public PersonalList(List<Item> items, String basis) {
+            this(items, basis, List.of(), List.of());
+        }
+    }
+
+    public record RequirementsPreview(List<String> recognized, List<String> unrecognized, boolean complete) {
     }
 
     record ItemsResponse(List<Item> items) {
@@ -86,6 +93,22 @@ public class AiRecommendationClient {
         } catch (RestClientException exception) {
             log.warn("AI service {} failed, using the fallback list: {}", RecommendationType.PERSONAL.aiPath(),
                     exception.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    public Optional<RequirementsPreview> previewRequirements(String customRequirements) {
+        Map<String, String> body = Map.of("customRequirements", customRequirements);
+        try {
+            RequirementsPreview response = restClient.post()
+                    .uri("/requirements/preview")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(RequirementsPreview.class);
+            return Optional.ofNullable(response);
+        } catch (RestClientException exception) {
+            log.warn("AI service /requirements/preview failed: {}", exception.getMessage());
             return Optional.empty();
         }
     }

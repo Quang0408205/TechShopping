@@ -30,8 +30,12 @@ public record PreferenceRequest(
 
         @Size(max = 40, message = "At most 40 needs")
         @Schema(description = "Needs (gaming, photography, office work...) of the chosen categories; empty = any",
-                example = "[2]")
-        List<@NotNull Integer> needIds
+                example = "[2]") List<@NotNull Integer> needIds,
+
+        @Size(max = 500, message = "Custom requirements must be at most 500 characters")
+        @Schema(description = "Optional free-text requirements analyzed against known catalogue attributes",
+                example = "Laptop dưới 25 triệu, RAM từ 16 GB để học và chỉnh ảnh")
+        String customRequirements
 ) {
 
     public PreferenceRequest {
@@ -39,6 +43,13 @@ public record PreferenceRequest(
         brandIds = distinct(brandIds);
         priceLevels = distinct(priceLevels);
         needIds = distinct(needIds);
+        customRequirements = customRequirements == null || customRequirements.isBlank()
+                ? null : customRequirements.trim();
+    }
+
+    public PreferenceRequest(List<Integer> categoryIds, List<Integer> brandIds, List<PriceLevel> priceLevels,
+                             List<Integer> needIds) {
+        this(categoryIds, brandIds, priceLevels, needIds, null);
     }
 
     private static <T> List<T> distinct(List<T> values) {

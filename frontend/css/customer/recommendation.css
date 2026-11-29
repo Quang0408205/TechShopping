@@ -7,3 +7,21 @@
 .recommendation-section:last-child {
     margin-bottom: 0;
 }
+
+.preference-no-match {
+    grid-column: 1 / -1;
+    padding: 18px 22px;
+    border: 1px solid var(--gray-200);
+    border-radius: var(--radius-lg);
+    background: var(--color-paper);
+    color: var(--gray-700);
+}
+
+.preference-no-match p {
+    margin: 0 0 8px;
+}
+
+.preference-no-match ul {
+    margin: 4px 0 16px;
+    padding-left: 22px;
+}
