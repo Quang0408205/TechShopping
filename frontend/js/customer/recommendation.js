@@ -78,6 +78,11 @@ async function renderRecommendationSection(section, context) {
             return;
         }
 
+        if (items.emptyMessage) {
+            grid.innerHTML = preferenceEmptyStateHtml(items);
+            return;
+        }
+
 
         if (section.sectionId) {
 
@@ -134,9 +139,44 @@ async function loadPersonalProducts(context, size) {
         document.getElementById("personalTitle").textContent = "GỢI Ý THEO SỞ THÍCH CỦA BẠN";
         note.innerHTML = preferenceNoteHtml("customer/recommendation.html");
         note.hidden = false;
+        if (result.items.length === 0) {
+            return {
+                emptyMessage: "Không có sản phẩm nào thỏa đồng thời các yêu cầu bắt buộc. Hệ thống không tự nới lỏng điều kiện.",
+                requiredConstraints: result.requiredConstraints || [],
+                noMatchDiagnostics: result.noMatchDiagnostics || []
+            };
+        }
     }
 
+
     return result.items;
+
+}
+
+
+function preferenceEmptyStateHtml(details) {
+
+    const backPath = "customer/recommendation.html";
+    const editHref = siteUrl("customer/preferences.html?redirect=" + encodeURIComponent(backPath) +
+        "#customRequirements");
+    const constraints = details.requiredConstraints || [];
+    const diagnostics = details.noMatchDiagnostics || [];
+    let html = emptyStateHtml("Chưa có sản phẩm phù hợp", details.emptyMessage);
+
+    if (constraints.length || diagnostics.length) {
+        html += '<div class="preference-no-match" role="status">';
+        if (constraints.length) {
+            html += "<p><strong>Điều kiện đã áp dụng:</strong></p><ul>" +
+                constraints.map(function (item) { return "<li>" + escapeHtml(item) + "</li>"; }).join("") + "</ul>";
+        }
+        if (diagnostics.length) {
+            html += "<p><strong>Số sản phẩm còn lại sau từng điều kiện:</strong></p><ul>" +
+                diagnostics.map(function (item) { return "<li>" + escapeHtml(item) + "</li>"; }).join("") + "</ul>";
+        }
+        html += '<a class="btn btn-dark" href="' + escapeHtml(editHref) + '">TỰ ĐIỀU CHỈNH YÊU CẦU</a></div>';
+    }
+
+    return html;
 
 }
 

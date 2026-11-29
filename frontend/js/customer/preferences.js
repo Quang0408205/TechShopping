@@ -33,9 +33,21 @@ document.addEventListener(
             needIds: new Set()
         };
 
+        const customRequirements = document.getElementById("customRequirements");
+
+        const requirementsPreviewBox = document.getElementById("customRequirementsPreview");
+
         let options = [];
 
         let showAllBrands = false;
+
+        let requirementPreview = null;
+
+        let requirementPreviewConfirmed = false;
+
+        let previewTimer = null;
+
+        let previewRequestId = 0;
 
 
         load();
@@ -63,11 +75,16 @@ document.addEventListener(
                     (saved.priceLevels || []).forEach(function (level) { chosen.priceLevels.add(level); });
                     (saved.brandIds || []).forEach(function (id) { chosen.brandIds.add(Number(id)); });
                     (saved.needIds || []).forEach(function (id) { chosen.needIds.add(Number(id)); });
+                    customRequirements.value = saved.customRequirements || "";
                 }
 
                 categoryBox.removeAttribute("aria-busy");
 
                 renderAll();
+
+                if (customRequirements.value.trim()) {
+                    queueRequirementsPreview();
+                }
 
             } catch (error) {
 
@@ -215,6 +232,14 @@ document.addEventListener(
 
         });
 
+        customRequirements.addEventListener("input", queueRequirementsPreview);
+
+        requirementsPreviewBox.addEventListener("change", function (event) {
+            if (event.target.id === "requirementsPreviewConfirm") {
+                requirementPreviewConfirmed = event.target.checked;
+            }
+        });
+
 
         form.addEventListener("submit", async function (event) {
 
@@ -223,6 +248,36 @@ document.addEventListener(
             errorBox.hidden = true;
 
             const answers = collectAnswers();
+
+            if (answers.customRequirements) {
+                if (!requirementPreview || requirementPreview.text !== answers.customRequirements) {
+                    errorBox.textContent = "Đang phân tích yêu cầu. Vui lòng kiểm tra phần xem trước rồi gửi lại.";
+                    errorBox.hidden = false;
+                    queueRequirementsPreview();
+                    return;
+                }
+
+                if (requirementPreview.error) {
+                    errorBox.textContent = "Chưa kết nối được bộ phân tích. Đang thử lại; vui lòng kiểm tra phần xem trước.";
+                    errorBox.hidden = false;
+                    queueRequirementsPreview();
+                    return;
+                }
+
+                if (!requirementPreview.complete) {
+                    errorBox.textContent = "Vui lòng chỉnh sửa hoặc xóa các phần chưa nhận diện trước khi lưu yêu cầu.";
+                    errorBox.hidden = false;
+                    requirementsPreviewBox.scrollIntoView({ behavior: "smooth", block: "center" });
+                    return;
+                }
+
+                if (!requirementPreviewConfirmed) {
+                    errorBox.textContent = "Vui lòng kiểm tra và xác nhận các yêu cầu hệ thống đã hiểu.";
+                    errorBox.hidden = false;
+                    requirementsPreviewBox.scrollIntoView({ behavior: "smooth", block: "center" });
+                    return;
+                }
+            }
 
             if (!answers.categoryIds.length) {
                 errorBox.textContent = "Vui lòng chọn ít nhất một loại sản phẩm ở câu 1.";
@@ -254,6 +309,88 @@ document.addEventListener(
 
         });
 
+        function queueRequirementsPreview() {
+
+            clearTimeout(previewTimer);
+            previewRequestId += 1;
+            requirementPreview = null;
+            requirementPreviewConfirmed = false;
+            errorBox.hidden = true;
+
+            const text = customRequirements.value.trim();
+
+            if (!text) {
+                requirementsPreviewBox.hidden = true;
+                requirementsPreviewBox.replaceChildren();
+                return;
+            }
+
+            const requestId = previewRequestId;
+            requirementsPreviewBox.hidden = false;
+            requirementsPreviewBox.innerHTML = "<p>Đang phân tích yêu cầu…</p>";
+            previewTimer = setTimeout(function () {
+                fetchRequirementsPreview(text, requestId);
+            }, 350);
+
+        }
+
+
+        async function fetchRequirementsPreview(text, requestId) {
+
+            try {
+
+                const preview = await apiRequest("/recommendations/requirements-preview", {
+                    method: "POST",
+                    body: { customRequirements: text }
+                });
+
+                if (requestId !== previewRequestId || text !== customRequirements.value.trim()) {
+                    return;
+                }
+
+                requirementPreview = Object.assign({ text: text }, preview);
+                renderRequirementsPreview(preview);
+
+            } catch (error) {
+
+                if (requestId !== previewRequestId || text !== customRequirements.value.trim()) {
+                    return;
+                }
+
+                requirementPreview = { text: text, complete: false, error: true };
+                requirementsPreviewBox.innerHTML =
+                    '<p class="pref-preview-unsupported">Không phân tích được yêu cầu: ' +
+                    escapeHtml(getErrorMessage(error)) + ". Vui lòng thử lại.</p>";
+
+            }
+
+        }
+
+
+        function renderRequirementsPreview(preview) {
+
+            const recognized = preview.recognized || [];
+            const unrecognized = preview.unrecognized || [];
+            let html = "";
+
+            html += recognized.length
+                ? "<p><strong>Hệ thống hiểu các yêu cầu:</strong></p><ul>" +
+                    recognized.map(function (item) { return "<li>" + escapeHtml(item) + "</li>"; }).join("") + "</ul>"
+                : '<p class="pref-preview-unsupported">Chưa nhận diện được yêu cầu cụ thể.</p>';
+
+            if (unrecognized.length) {
+                html += '<p class="pref-preview-unsupported"><strong>Chưa hiểu:</strong> ' +
+                    unrecognized.map(escapeHtml).join(", ") +
+                    ". Hãy sửa hoặc xóa phần này; hệ thống sẽ không bỏ qua nó.</p>";
+            } else if (preview.complete) {
+                html += '<label class="pref-preview-confirm"><input type="checkbox" id="requirementsPreviewConfirm">' +
+                    "<span>Tôi xác nhận đây là các yêu cầu bắt buộc của mình.</span></label>";
+            }
+
+            requirementsPreviewBox.innerHTML = html;
+
+        }
+
 
         /* Chỉ gửi hãng / nhu cầu thuộc các loại đang chọn (bỏ loại thì bỏ luôn lựa chọn con của nó) */
 
@@ -276,7 +413,8 @@ document.addEventListener(
                     .map(function (level) { return level.value; })
                     .filter(function (level) { return chosen.priceLevels.has(level); }),
                 brandIds: Array.from(chosen.brandIds).filter(function (id) { return brandIds.has(id); }),
-                needIds: Array.from(chosen.needIds).filter(function (id) { return needIds.has(id); })
+                needIds: Array.from(chosen.needIds).filter(function (id) { return needIds.has(id); }),
+                customRequirements: customRequirements.value.trim()
             };
 
         }

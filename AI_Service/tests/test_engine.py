@@ -1,5 +1,7 @@
 """CBF, Hybrid, khách mới, mua kèm, nâng cấp; số liệu là ví dụ tính tay."""
 
+import copy
+import pickle
 from datetime import datetime
 
 import numpy as np
@@ -225,12 +227,14 @@ def test_answer_brand_is_a_hard_filter_and_other_brands_only_fill_the_list(toy_r
     score = {r.product_id: r.score for r in recs}
 
     assert set(score) == {1, 2, 3, 4, 5, 6, 7}              # chỉ danh mục đã chọn, bỏ sản phẩm ngừng bán (9)
-    assert score[1] == score[7] == pytest.approx(1.0)       # Apple + đáp ứng nhu cầu
-    assert score[2] == pytest.approx(0.5)                   # Apple nhưng không đáp ứng nhu cầu
-    # hãng khác chỉ bổ sung khi Apple không đủ n sản phẩm, điểm giảm một nửa nên luôn xếp sau Apple
-    assert score[3] == score[5] == pytest.approx(0.5) and score[4] == score[6] == pytest.approx(0.25)
-    assert [r.product_id for r in recs[:2]] == [1, 7]       # vị trí đầu của mỗi danh mục, điểm cao trước
-    assert recs[0].reason == "Hợp với lựa chọn của bạn: Apple · chụp ảnh, quay phim"
+    assert score[1] == pytest.approx(4 / 4)                 # danh mục + Apple + cao cấp + chụp ảnh
+    assert score[3] == pytest.approx(3 / 4)                 # Samsung: trượt câu hãng
+    assert score[2] == pytest.approx(2 / 4)
+    assert score[4] == pytest.approx(1 / 4)
+    assert score[7] == pytest.approx(3 / 4)                 # MacBook: Apple + học tập, giá thấp
+    assert score[5] == score[6] == pytest.approx(2 / 4)
+    assert [r.product_id for r in recs[:2]] == [1, 7]       # điểm tối đa trước; bằng số khớp, giá cao trước
+    assert recs[0].reason == "Hợp với lựa chọn của bạn: Apple · cao cấp · chụp ảnh, quay phim"
     assert all(r.cf_score is None and r.cbf_score is None for r in recs)
 
     only_apple = toy_recommender.from_preferences(engine.Preferences(category_ids=(PHONE,), brand_ids=(1,)), n=2)
@@ -258,6 +262,134 @@ def test_answer_price_tiers_are_computed_inside_the_brand_filtered_group(toy_rec
 
     assert ids[0] == 2                                      # rẻ nhất NHÓM này, dù có thể không rẻ trong cả danh mục
     assert entries[0][2] == "Hợp với lựa chọn của bạn: Apple · phổ thông"
+
+
+def test_high_price_preference_orders_price_descending_before_mmr_tiebreak(toy_recommender):
+    items = toy_recommender.model.items
+    items.loc[1, "rating"] = 1.0
+    items.loc[3, "rating"] = 5.0
+
+    recs = toy_recommender.from_preferences(engine.Preferences(
+        category_ids=(PHONE,), price_levels=("HIGH",)
+    ), n=4)
+
+    assert [item.product_id for item in recs[:2]] == [1, 3]
+    assert recs[0].score == recs[1].score == pytest.approx(1.0)
+
+
+def test_custom_requirements_are_parsed_locally_and_products_matching_every_criterion_rank_first(toy_recommender):
+    parsed = engine._parse_custom_requirements(
+        "Laptop dưới 25 triệu, RAM từ 16 GB để học và chỉnh ảnh", toy_recommender.model
+    )
+    assert parsed.max_price == pytest.approx(25_000_000)
+    assert parsed.min_features == (("ram_gb_raw", 16.0, "RAM ≥ 16GB"),)
+    assert {20, 21}.issubset(parsed.need_ids)
+
+    recs = toy_recommender.from_preferences(engine.Preferences(
+        category_ids=(PHONE,), brand_ids=(2,), price_levels=("HIGH",), custom_requirements="RAM từ 12 GB"
+    ), n=4)
+
+    assert recs[0].product_id == 3
+    assert recs[0].score == pytest.approx(1.0)
+    assert "Khớp 4/4 tiêu chí" in recs[0].reason
+    assert "RAM ≥ 12GB" in recs[0].reason
+
+
+def test_custom_brand_requirement_filters_other_brands_and_overrides_checkbox(toy_recommender):
+    recs = toy_recommender.from_preferences(engine.Preferences(
+        category_ids=(PHONE,), brand_ids=(2,), custom_requirements="Tôi chỉ cần hãng apple thôi"
+    ), n=8)
+
+    assert recs
+    assert {item.product_id for item in recs} == {1, 2}
+    assert all(toy_recommender.model.items.loc[item.product_id, "brand"] == "Apple" for item in recs)
+
+
+def test_custom_macos_requirement_filters_to_laptops_that_run_macos(toy_recommender):
+    parsed = engine._parse_custom_requirements("Chạy hệ điều hành macOS", toy_recommender.model)
+    assert parsed.operating_system == "macos"
+
+    recs = toy_recommender.from_preferences(engine.Preferences(
+        category_ids=(LAPTOP,), brand_ids=(1,), need_ids=(20,),
+        custom_requirements="Chạy hệ điều hành macOS",
+    ), n=4)
+
+    assert [item.product_id for item in recs] == [7]
+    assert "hệ điều hành macos" in recs[0].reason
+
+
+def test_requirement_analysis_reports_supported_cpu_gpu_and_unsupported_remainder(toy_recommender):
+    analysis = toy_recommender.analyze_requirements(
+        "Laptop CPU i7, GPU RTX 4060, màn hình OLED"
+    )
+
+    assert analysis["complete"] is False
+    assert "Danh mục: Laptop" in analysis["recognized"]
+    assert "CPU: i7" in analysis["recognized"]
+    assert "GPU: rtx 4060" in analysis["recognized"]
+    assert analysis["unrecognized"] == ["OLED"]
+
+
+def test_cpu_gpu_requirements_are_mandatory_and_combined(toy_recommender):
+    recs = toy_recommender.from_preferences(engine.Preferences(
+        category_ids=(LAPTOP,), custom_requirements="Laptop CPU Ryzen 7, GPU RTX 4060"
+    ), n=4)
+
+    assert [item.product_id for item in recs] == [6]
+
+
+def test_partially_unrecognized_requirements_do_not_apply_only_the_recognized_part(toy_recommender):
+    analysis = toy_recommender.analyze_requirements("Hãng Apple, màn hình OLED")
+    recs = toy_recommender.from_preferences(engine.Preferences(
+        category_ids=(PHONE,), custom_requirements="Hãng Apple, màn hình OLED"
+    ), n=4)
+
+    assert analysis["recognized"] == ["Hãng: Apple"]
+    assert analysis["unrecognized"] == ["OLED"]
+    assert recs == []
+
+
+def test_empty_result_diagnostics_show_which_mandatory_filter_reached_zero(toy_recommender):
+    diagnostics = toy_recommender.preference_diagnostics(engine.Preferences(
+        category_ids=(LAPTOP,), custom_requirements="Laptop CPU i7, GPU RTX 4060"
+    ))
+
+    assert diagnostics[0] == "Danh mục đã chọn: còn 3 sản phẩm"
+    assert "CPU: i7: 3 → 1 sản phẩm" in diagnostics
+    assert "GPU: rtx 4060: 1 → 0 sản phẩm" in diagnostics
+
+
+def test_load_or_train_retrains_legacy_model_without_operating_system_data(
+    monkeypatch, tmp_path, toy_recommender
+):
+    legacy_model = copy.deepcopy(toy_recommender.model)
+    legacy_model.items = legacy_model.items.drop(columns=["operating_system", "cpu_specs", "gpu_specs"])
+    with (tmp_path / engine.MODEL_FILE).open("wb") as file:
+        pickle.dump(legacy_model, file)
+    monkeypatch.setattr(config, "MODEL_DIR", tmp_path)
+    monkeypatch.setattr(engine, "train_model", lambda: toy_recommender.model)
+
+    recommender = engine.Recommender()
+    recommender.load_or_train()
+
+    assert {"operating_system", "cpu_specs", "gpu_specs"}.issubset(recommender.model.items.columns)
+
+
+def test_unrecognized_free_text_returns_no_unverified_recommendations(toy_recommender):
+    recs = toy_recommender.from_preferences(engine.Preferences(
+        category_ids=(LAPTOP,), custom_requirements="mình cần máy thật tuyệt vời"
+    ), n=2)
+
+    assert recs == []
+
+
+def test_unmatched_custom_requirement_does_not_fall_back_to_popular(toy_recommender):
+    recs, basis = toy_recommender.personal(999, preferences=engine.Preferences(
+        category_ids=(PHONE,), custom_requirements="RAM từ 64 GB"
+    ))
+
+    assert recs == []
+    assert basis == engine.BASIS_PREFERENCES
 
 
 def test_answers_ignore_other_customers_behaviour_when_scores_tie(toy_recommender):

@@ -90,7 +90,9 @@ def build_item_features(products: pd.DataFrame, specs: pd.DataFrame) -> tuple[pd
 
     # c. giá trị thiếu: trung vị cùng danh mục; danh mục không có thông số đó → 0 sau chuẩn hoá
     for feature in NUMERIC_FEATURES:
-        items[feature] = items.groupby("category_id")[feature].transform(lambda s: s.fillna(s.median()))
+        items[feature] = pd.to_numeric(items[feature], errors="coerce")
+        category_medians = items.groupby("category_id")[feature].transform("median")
+        items[feature] = items[feature].fillna(category_medians)
 
     # f. phân khúc giá theo phân vị 1/3, 2/3 trong danh mục
     def segment(prices: pd.Series) -> pd.Series:
