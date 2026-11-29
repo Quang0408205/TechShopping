@@ -1,6 +1,6 @@
 /* Header / footer dùng chung */
 
-const PARTIAL_CACHE_PREFIX = "poy_partial:";
+const PARTIAL_CACHE_PREFIX = "poy_partial:v2:";
 
 const layoutReady = loadLayout();
 

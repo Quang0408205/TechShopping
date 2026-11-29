@@ -158,18 +158,15 @@ public class RecommendationService {
         return new RecommendationResponse(type, SOURCE_AI, result, basis, requiredConstraints, noMatchDiagnostics);
     }
 
-    /** Popular products (by TGDĐ reviews); for a product page: the same category, more expensive for UPSELL. */
+    /** Popular or same-category fallback; do not claim an unsupported UPSELL when the AI service is unavailable. */
     private List<RecommendedProductResponse> fallback(RecommendationType type, Long productId, int size) {
-        if (type == RecommendationType.CROSS_SELL) {
+        if (type == RecommendationType.CROSS_SELL || type == RecommendationType.UPSELL) {
             return List.of();
         }
         ProductSearchRequest filter = new ProductSearchRequest(null, null, null, true, null, null);
         if (type.needsProduct()) {
             ProductResponse anchor = productService.getById(productId);
-            // minPrice is inclusive: an upsell must cost strictly more than the product being viewed
-            BigDecimal minPrice = type == RecommendationType.UPSELL && anchor.effectivePrice() != null
-                    ? anchor.effectivePrice().add(BigDecimal.ONE) : null;
-            filter = new ProductSearchRequest(null, anchor.categoryId(), null, true, minPrice, null);
+            filter = new ProductSearchRequest(null, anchor.categoryId(), null, true, null, null);
         }
         String reason = type.needsProduct() ? "Cùng danh mục" : "Được nhiều khách hàng quan tâm";
         return productService.search(filter, PageRequest.of(0, size + 1, POPULAR_FIRST)).content().stream()
