@@ -7,6 +7,7 @@ import com.example.Tech.dto.response.product.ProductResponse;
 import com.example.Tech.dto.response.recommendation.RecommendationOverviewResponse;
 import com.example.Tech.dto.response.recommendation.RecommendationResponse;
 import com.example.Tech.dto.response.recommendation.RecommendedProductResponse;
+import com.example.Tech.dto.response.recommendation.RequirementsPreviewResponse;
 import com.example.Tech.entity.recommendation.Recommendation;
 import com.example.Tech.entity.recommendation.RecommendationType;
 import com.example.Tech.exception.BusinessException;
@@ -64,13 +65,28 @@ public class RecommendationService {
             PreferenceRequest preferences = userId != null
                     ? preferenceService.answers(userId).orElse(null)
                     : request.preferences();
-            return aiClient.fetchPersonal(userId, size, exclude, preferences)
-                    .map(list -> fromAi(userId, type, list.items(), list.basis()))
+            var response = aiClient.fetchPersonal(userId, size, exclude, preferences);
+            if (response.isEmpty() && preferences != null
+                    && preferences.customRequirements() != null && !preferences.customRequirements().isBlank()) {
+                throw new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE,
+                        "Cannot safely recommend products while custom requirements are unavailable");
+            }
+            return response
+                    .map(list -> fromAi(userId, type, list.items(), list.basis(), nonNull(list.requiredConstraints()),
+                            nonNull(list.noMatchDiagnostics())))
                     .orElseGet(() -> fallbackResponse(type, request.productId(), size));
         }
         return aiClient.fetch(type, userId, request.productId(), size, exclude)
-                .map(items -> fromAi(userId, type, items, null))
+                .map(items -> fromAi(userId, type, items, null, List.of(), List.of()))
                 .orElseGet(() -> fallbackResponse(type, request.productId(), size));
+    }
+
+    public RequirementsPreviewResponse previewRequirements(String customRequirements) {
+        return aiClient.previewRequirements(customRequirements)
+                .map(preview -> new RequirementsPreviewResponse(preview.recognized(), preview.unrecognized(),
+                        preview.complete()))
+                .orElseThrow(() -> new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE,
+                        "The AI service did not answer"));
     }
 
     private RecommendationResponse fallbackResponse(RecommendationType type, Long productId, int size) {
@@ -116,8 +132,13 @@ public class RecommendationService {
         return whole == 0 ? null : BigDecimal.valueOf(part).divide(BigDecimal.valueOf(whole), 4, RoundingMode.HALF_UP);
     }
 
+    private static List<String> nonNull(List<String> values) {
+        return values == null ? List.of() : values;
+    }
+
     private RecommendationResponse fromAi(Long userId, RecommendationType type, List<AiRecommendationClient.Item> items,
-                                          String basis) {
+                                          String basis, List<String> requiredConstraints,
+                                          List<String> noMatchDiagnostics) {
         Map<Long, AiRecommendationClient.Item> byId = items.stream()
                 .collect(Collectors.toMap(AiRecommendationClient.Item::productId, Function.identity(), (a, b) -> a));
         List<RecommendedProductResponse> result = productService
@@ -134,7 +155,7 @@ public class RecommendationService {
                     .map(r -> new Recommendation(userId, r.product().id(), type, r.score(), r.reason(), now))
                     .toList());
         }
-        return new RecommendationResponse(type, SOURCE_AI, result, basis);
+        return new RecommendationResponse(type, SOURCE_AI, result, basis, requiredConstraints, noMatchDiagnostics);
     }
 
     /** Popular products (by TGDĐ reviews); for a product page: the same category, more expensive for UPSELL. */

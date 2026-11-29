@@ -5,7 +5,9 @@ cùng Upselling / Cross-selling. Huấn luyện offline (train) → lưu models/
 
 import logging
 import pickle
+import re
 import threading
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -39,6 +41,7 @@ class Preferences:
     brand_ids: tuple[int, ...] = ()
     price_levels: tuple[str, ...] = ()
     need_ids: tuple[int, ...] = ()
+    custom_requirements: str = ""
 
 
 @dataclass
@@ -86,6 +89,328 @@ class Model:
     def valid(self) -> np.ndarray:
         """3.5.5 c: chỉ sản phẩm đang bán và có giá (giống CartMapper.isPurchasable ở backend)."""
         return (self.items["is_active"].to_numpy(bool)) & (self.items["price"].to_numpy(float) > 0)
+
+
+@dataclass(frozen=True)
+class _ParsedRequirements:
+    category_ids: frozenset[int] = frozenset()
+    brand_ids: frozenset[int] = frozenset()
+    need_ids: frozenset[int] = frozenset()
+    min_price: float | None = None
+    max_price: float | None = None
+    min_features: tuple[tuple[str, float, str], ...] = ()
+    operating_system: str | None = None
+    price_levels: frozenset[str] = frozenset()
+    cpu_models: tuple[str, ...] = ()
+    gpu_models: tuple[str, ...] = ()
+
+
+_MONEY = r"(\d+(?:[.,]\d+)?)\s*(triệu|tr|m|nghìn|ngàn|k|đồng|đ)?"
+_NEED_ALIASES = {
+    ("choi game", "gaming", "game"): ("game",),
+    ("chup anh", "quay phim", "nhiep anh", "chinh anh"): ("chup anh", "quay phim", "do hoa"),
+    ("do hoa", "thiet ke", "edit video"): ("do hoa",),
+    ("hoc", "hoc tap", "van phong", "sinh vien", "lam viec"): ("hoc tap", "van phong"),
+}
+_OPERATING_SYSTEMS = {
+    "macos": ("macos", "mac os"),
+    "windows": ("windows",),
+    "linux": ("linux", "ubuntu", "fedora", "debian"),
+    "chrome os": ("chrome os", "chromeos"),
+}
+_TEXT_PRICE_LEVELS = {
+    "Thấp": ("pho thong", "gia re", "binh dan"),
+    "Trung": ("tam trung",),
+    "Cao": ("cao cap", "cao-cap", "flagship", "premium"),
+}
+_CPU_PATTERNS = (
+    r"\b(?:intel\s+)?core\s+ultra\s+[579](?:[-\s]?\d{3,5}[a-z]{0,2})?\b",
+    r"\b(?:intel\s+)?(?:core\s*)?i[3579](?:[-\s]?\d{3,5}[a-z]{0,2})?\b",
+    r"\b(?:amd\s+)?ryzen\s+[3579](?:[-\s]?\d{4}[a-z]{0,2})?\b",
+    r"\b(?:apple\s+)?m[1-5](?:\s+(?:pro|max|ultra))?\b",
+)
+_GPU_PATTERNS = (
+    r"\b(?:(?:nvidia\s+)?(?:geforce\s+)?)rtx\s*\d{3,4}(?:\s*(?:ti|super))?\b",
+    r"\b(?:(?:nvidia\s+)?(?:geforce\s+)?)gtx\s*\d{3,4}(?:\s*(?:ti|super))?\b",
+    r"\b(?:amd\s+)?radeon\s*(?:rx\s*)?\d{3,4}[a-z]?\b",
+    r"\b(?:intel\s+)?arc\s+[ab]\d{3}[a-z]?\b",
+)
+_REQUIREMENT_FILLER_WORDS = {
+    "toi", "minh", "muon", "can", "tim", "mua", "chon", "chiec", "may", "san", "pham", "chi", "thoi",
+    "hang", "thuong", "hieu", "loai", "gia", "ngan", "sach", "duoi", "tren", "toi", "da",
+    "thieu", "it", "nhat", "khong", "qua", "den", "tu", "tam", "cao", "cap", "pho", "thong",
+    "binh", "dan", "flagship", "premium", "laptop", "notebook", "dien", "thoai", "phu", "kien",
+    "tinh", "bang", "he", "dieu", "hanh", "chay", "dung", "de", "su", "va", "hoac", "voi",
+    "nhe", "nha", "la", "co", "ram", "gb", "tb", "ssd", "bo", "nho", "luu", "tru", "o",
+    "cung", "man", "hinh", "inch", "camera", "anh", "do", "phan", "giai", "mp", "cpu", "gpu",
+    "chip", "card", "do", "hoa", "intel", "amd", "nvidia", "geforce", "radeon", "graphics",
+    "processor", "he", "die", "hdh", "os", "hoc", "tap", "van", "phong", "sinh", "vien", "lam",
+    "viec", "choi", "game", "gaming", "chup", "quay", "phim", "nhiep", "chinh", "edit", "video",
+    "macos", "windows", "linux", "ubuntu", "fedora", "debian", "chromeos", "trieu", "tr", "m",
+    "nghin", "ngan", "k", "dong", "d", "hz", "mhz", "ghz",
+}
+
+
+def _normalize_preference_text(value: str) -> str:
+    decomposed = unicodedata.normalize("NFD", value.lower().replace("đ", "d"))
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+def _normalize_spec_text(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", _normalize_preference_text(value)).strip()
+
+
+def _contains_phrase(text: str, phrase: str) -> bool:
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", text))
+
+
+def _money_value(amount: str, unit: str) -> float:
+    value = float(amount.replace(",", "."))
+    if unit in {"trieu", "tr", "m"}:
+        return value * 1_000_000
+    if unit in {"nghin", "ngan", "k"}:
+        return value * 1_000
+    if unit in {"dong", "d"} or value >= 100_000:
+        return value
+    return value * 1_000_000
+
+
+def _model_mentions(query: str, patterns: tuple[str, ...]) -> tuple[str, ...]:
+    mentions = []
+    for pattern in patterns:
+        for match in re.finditer(pattern, query):
+            mention = _normalize_spec_text(match.group())
+            if mention not in mentions:
+                mentions.append(mention)
+    return tuple(mentions)
+
+
+def _parse_custom_requirements(text: str, model: Model) -> _ParsedRequirements:
+    query = _normalize_preference_text(text)
+    if not query:
+        return _ParsedRequirements()
+
+    categories = set()
+    for category_id, category_name in model.items[["category_id", "category"]].drop_duplicates().itertuples(
+            index=False, name=None):
+        normalized = _normalize_preference_text(str(category_name).strip())
+        if normalized and normalized != "nan" and _contains_phrase(query, normalized):
+            categories.add(int(category_id))
+
+    brands = set()
+    for brand_id, brand_name in model.items[["brand_id", "brand"]].drop_duplicates().itertuples(index=False, name=None):
+        normalized = _normalize_preference_text(str(brand_name).strip())
+        if normalized and normalized != "unknown" and _contains_phrase(query, normalized):
+            brands.add(int(brand_id))
+
+    parsed_needs = set()
+    normalized_needs = {
+        need_id: _normalize_preference_text(name)
+        for need_id, (_, name) in model.needs.items()
+    }
+    for need_id, name in normalized_needs.items():
+        if _contains_phrase(query, name):
+            parsed_needs.add(need_id)
+    for aliases, markers in _NEED_ALIASES.items():
+        if any(_contains_phrase(query, alias) for alias in aliases):
+            parsed_needs.update(need_id for need_id, name in normalized_needs.items()
+                                if any(marker in name for marker in markers))
+
+    min_price = max_price = None
+    range_match = re.search(
+        rf"(?:tu|tren)\s*{_MONEY}\s*(?:den|toi|-)\s*{_MONEY}", query
+    )
+    if range_match:
+        min_price = _money_value(range_match.group(1), range_match.group(2) or "")
+        max_price = _money_value(range_match.group(3), range_match.group(4) or "")
+    else:
+        max_match = re.search(rf"(?:duoi|toi da|khong qua|<=|<)\s*{_MONEY}", query)
+        min_match = re.search(rf"(?:tren|toi thieu|it nhat|>=|>)\s*{_MONEY}", query)
+        if max_match:
+            max_price = _money_value(max_match.group(1), max_match.group(2) or "")
+        if min_match:
+            min_price = _money_value(min_match.group(1), min_match.group(2) or "")
+
+    features: list[tuple[str, float, str]] = []
+    ram_patterns = (
+        r"\bram\s*(?:tu|toi thieu|it nhat)?\s*(\d+(?:[.,]\d+)?)\s*gb\b",
+        r"\b(\d+(?:[.,]\d+)?)\s*gb\s*ram\b",
+    )
+    for pattern in ram_patterns:
+        match = re.search(pattern, query)
+        if match:
+            value = float(match.group(1).replace(",", "."))
+            features.append(("ram_gb_raw", value, f"RAM ≥ {value:g}GB"))
+            break
+
+    operating_system = next(
+        (name for name, aliases in _OPERATING_SYSTEMS.items()
+         if any(_contains_phrase(query, alias) for alias in aliases)),
+        None,
+    )
+    price_levels = frozenset(
+        level for level, aliases in _TEXT_PRICE_LEVELS.items()
+        if any(_contains_phrase(query, alias) for alias in aliases)
+    )
+
+    storage_match = re.search(
+        r"(?:bo nho|luu tru|ssd|o cung)\s*(?:tu|toi thieu|it nhat)?\s*"
+        r"(\d+(?:[.,]\d+)?)\s*(tb|gb)\b",
+        query,
+    )
+    if storage_match:
+        value = float(storage_match.group(1).replace(",", "."))
+        unit = storage_match.group(2)
+        if unit == "tb":
+            value *= 1024
+        features.append(("storage_gb_raw", value,
+                         f"bộ nhớ ≥ {value / 1024:g}TB" if unit == "tb" else f"bộ nhớ ≥ {value:g}GB"))
+
+    screen_match = re.search(r"(?:man hinh\s*)?(\d+(?:[.,]\d+)?)\s*(?:inch|\")", query)
+    if screen_match:
+        value = float(screen_match.group(1).replace(",", "."))
+        features.append(("screen_inch_raw", value, f"màn hình ≥ {value:g} inch"))
+
+    camera_match = re.search(r"(?:camera|may anh|do phan giai)\s*(?:tu|toi thieu|it nhat)?\s*(\d+(?:[.,]\d+)?)\s*mp\b",
+                             query)
+    if camera_match:
+        value = float(camera_match.group(1).replace(",", "."))
+        features.append(("camera_mp_raw", value, f"camera ≥ {value:g}MP"))
+
+    return _ParsedRequirements(
+        category_ids=frozenset(categories),
+        brand_ids=frozenset(brands),
+        need_ids=frozenset(parsed_needs),
+        min_price=min_price,
+        max_price=max_price,
+        min_features=tuple(features),
+        operating_system=operating_system,
+        price_levels=price_levels,
+        cpu_models=_model_mentions(query, _CPU_PATTERNS),
+        gpu_models=_model_mentions(query, _GPU_PATTERNS),
+    )
+
+
+def _recognized_requirement_labels(parsed: _ParsedRequirements, model: Model) -> list[str]:
+    labels = []
+    items = model.items
+    if parsed.category_ids:
+        categories = items.loc[items["category_id"].isin(parsed.category_ids), "category"].dropna().astype(str)
+        labels.extend(f"Danh mục: {name}" for name in categories.drop_duplicates())
+    if parsed.brand_ids:
+        brands = items.loc[items["brand_id"].isin(parsed.brand_ids), "brand"].dropna().astype(str)
+        labels.extend(f"Hãng: {name}" for name in brands.drop_duplicates())
+    for need_id in sorted(parsed.need_ids):
+        if need_id in model.needs:
+            labels.append(f"Nhu cầu: {model.needs[need_id][1]}")
+    if parsed.min_price is not None or parsed.max_price is not None:
+        lower = f"{parsed.min_price / 1_000_000:g} triệu" if parsed.min_price is not None else "0"
+        upper = f"{parsed.max_price / 1_000_000:g} triệu" if parsed.max_price is not None else "không giới hạn"
+        labels.append(f"Ngân sách: {lower} – {upper}")
+    labels.extend(label for _, _, label in parsed.min_features)
+    if parsed.operating_system:
+        labels.append(f"Hệ điều hành: {parsed.operating_system}")
+    labels.extend(f"Tầm giá: {level.lower()}" for level in sorted(parsed.price_levels))
+    labels.extend(f"CPU: {model_name}" for model_name in parsed.cpu_models)
+    labels.extend(f"GPU: {model_name}" for model_name in parsed.gpu_models)
+    return list(dict.fromkeys(labels))
+
+
+def _unrecognized_requirement_parts(text: str, parsed: _ParsedRequirements, model: Model) -> list[str]:
+    query = _normalize_preference_text(text)
+    covered = [False] * len(query)
+
+    def cover(match: re.Match) -> None:
+        covered[match.start():match.end()] = [True] * (match.end() - match.start())
+
+    def cover_phrases(phrases) -> None:
+        for phrase in phrases:
+            normalized = _normalize_preference_text(str(phrase).strip())
+            if not normalized:
+                continue
+            pattern = rf"(?<![a-z0-9]){re.escape(normalized)}(?![a-z0-9])"
+            for match in re.finditer(pattern, query):
+                cover(match)
+
+    if parsed.category_ids:
+        cover_phrases(model.items.loc[model.items["category_id"].isin(parsed.category_ids), "category"].dropna().unique())
+    if parsed.brand_ids:
+        cover_phrases(model.items.loc[model.items["brand_id"].isin(parsed.brand_ids), "brand"].dropna().unique())
+    if parsed.need_ids:
+        cover_phrases(model.needs[need_id][1] for need_id in parsed.need_ids if need_id in model.needs)
+        for aliases, markers in _NEED_ALIASES.items():
+            if any(need_id in parsed.need_ids and any(marker in _normalize_preference_text(model.needs[need_id][1])
+                                                       for marker in markers)
+                   for need_id in model.needs):
+                cover_phrases(aliases)
+    if parsed.operating_system:
+        cover_phrases(_OPERATING_SYSTEMS[parsed.operating_system])
+    for level in parsed.price_levels:
+        cover_phrases(_TEXT_PRICE_LEVELS[level])
+
+    range_pattern = rf"(?:tu|tren)\s*{_MONEY}\s*(?:den|toi|-)\s*{_MONEY}"
+    range_match = re.search(range_pattern, query)
+    if range_match and (parsed.min_price is not None or parsed.max_price is not None):
+        cover(range_match)
+    elif parsed.min_price is not None or parsed.max_price is not None:
+        for pattern in (rf"(?:duoi|toi da|khong qua|<=|<)\s*{_MONEY}",
+                        rf"(?:tren|toi thieu|it nhat|>=|>)\s*{_MONEY}"):
+            match = re.search(pattern, query)
+            if match:
+                cover(match)
+
+    feature_patterns = {
+        "ram_gb_raw": (r"\bram\s*(?:tu|toi thieu|it nhat)?\s*\d+(?:[.,]\d+)?\s*gb\b",
+                       r"\b\d+(?:[.,]\d+)?\s*gb\s*ram\b"),
+        "storage_gb_raw": (r"(?:bo nho|luu tru|ssd|o cung)\s*(?:tu|toi thieu|it nhat)?\s*"
+                           r"\d+(?:[.,]\d+)?\s*(?:tb|gb)\b",),
+        "screen_inch_raw": (r"(?:man hinh\s*)?\d+(?:[.,]\d+)?\s*(?:inch|\")",),
+        "camera_mp_raw": (r"(?:camera|may anh|do phan giai)\s*(?:tu|toi thieu|it nhat)?\s*"
+                          r"\d+(?:[.,]\d+)?\s*mp\b",),
+    }
+    for field, _, _ in parsed.min_features:
+        for pattern in feature_patterns[field]:
+            match = re.search(pattern, query)
+            if match:
+                cover(match)
+                break
+
+    if parsed.cpu_models:
+        for pattern in _CPU_PATTERNS:
+            for match in re.finditer(pattern, query):
+                cover(match)
+    if parsed.gpu_models:
+        for pattern in _GPU_PATTERNS:
+            for match in re.finditer(pattern, query):
+                cover(match)
+
+    unknown_tokens = []
+    for match in re.finditer(r"[a-z0-9]+", query):
+        if any(covered[match.start():match.end()]) or match.group() in _REQUIREMENT_FILLER_WORDS:
+            continue
+        unknown_tokens.append(match)
+
+    parts = []
+    for token in unknown_tokens:
+        if parts and not any(covered[parts[-1][1]:token.start()]):
+            parts[-1] = (parts[-1][0], token.end())
+        else:
+            parts.append((token.start(), token.end()))
+    return list(dict.fromkeys(text[start:end].strip() for start, end in parts))
+
+
+def analyze_custom_requirements(text: str, model: Model) -> dict:
+    """Tách điều kiện đã hiểu khỏi các cụm chưa hỗ trợ để giao diện không âm thầm bỏ qua yêu cầu."""
+    parsed = _parse_custom_requirements(text, model)
+    recognized = _recognized_requirement_labels(parsed, model)
+    unrecognized = _unrecognized_requirement_parts(text, parsed, model) if text.strip() else []
+    if text.strip() and not recognized and not unrecognized:
+        unrecognized = [text.strip()]
+    return {
+        "recognized": recognized,
+        "unrecognized": unrecognized,
+        "complete": bool(recognized) and not unrecognized,
+    }
 
 
 def seconds_until_retrain(trained_at: datetime, every_seconds: float, now: datetime | None = None) -> float:
@@ -260,8 +585,10 @@ class Recommender:
             with path.open("rb") as f:
                 self._model = pickle.load(f)
             log.info("Recommender loaded from %s (trained %s)", path, self._model.trained_at)
-            if not hasattr(self._model, "product_needs") or "brand_id" not in self._model.items:
-                log.info("Model file has no questionnaire data (brand ids, product needs): retraining")
+            required_columns = {"brand_id", "operating_system", "cpu_specs", "gpu_specs"}
+            if (not hasattr(self._model, "product_needs")
+                    or not required_columns.issubset(self._model.items.columns)):
+                log.info("Model file lacks questionnaire or specification data: retraining")
                 self.train()
         else:
             self.train()
@@ -376,7 +703,7 @@ class Recommender:
                                         own_models_only=True)[0], BASIS_BEHAVIOR
         if preferences is not None and preferences.category_ids:
             result = self.from_preferences(preferences, n, exclude)
-            if result:
+            if result or (preferences.custom_requirements or "").strip():
                 return result, BASIS_PREFERENCES
         return self.popular(n, self._allowed(exclude)), BASIS_POPULAR
 
@@ -464,83 +791,276 @@ class Recommender:
     def from_preferences(self, preferences: Preferences, n: int = 8,
                          exclude: list[int] | None = None) -> list[Recommendation]:
         """
-        Gợi ý cho khách chưa có hành vi theo câu trả lời bảng hỏi; không dùng hành vi của khách khác.
-        Thứ tự ưu tiên: danh mục > hãng > tầm giá > nhu cầu; câu trên không bao giờ bị câu dưới lấn át.
-          1. Ứng viên: sản phẩm đang bán thuộc danh mục khách chọn (bỏ ốp lưng, kính cường lực... theo đời máy, vì
-             chưa biết khách dùng máy nào).
-          2. Hãng: bộ lọc cứng. Khách chọn hãng có bán ở danh mục này thì chỉ xét sản phẩm của các hãng đó; hãng
-             không bán ở danh mục thì bỏ qua câu này. Chỉ khi hãng không đủ n sản phẩm mới bổ sung sản phẩm hãng khác
-             (xếp sau, điểm nhân đôi giảm) để danh sách không bị cụt.
-          3. Tầm giá: phân vị 1/3, 2/3 tính LẠI trong nhóm đã lọc theo hãng (Apple + "phổ thông" = iPhone rẻ nhất của
-             Apple, không phải điện thoại phím bấm của cả danh mục). Nhóm dưới 3 sản phẩm thì bỏ qua câu này.
-          4. Nhu cầu: tỉ lệ nhu cầu khách chọn ở danh mục này mà sản phẩm đáp ứng (product_needs). Không sản phẩm nào
-             đáp ứng thì thứ tự do các câu trên và điểm đánh giá quyết định (nới dần từ câu cuối).
-             Score = (1 + 2·khớp_giá + khớp_nhu_cầu) / (1 + 2·[có hỏi giá] + [có hỏi nhu cầu]); tầm giá nặng gấp đôi
-             nhu cầu nên khớp giá luôn đứng trên không khớp giá.
-          5. Mỗi danh mục xếp bằng MMR (λ như danh sách cá nhân; bằng điểm thì ưu tiên điểm đánh giá, rồi số lượt đánh
-             giá của sản phẩm), sau đó lấy lần lượt từng vị trí của các danh mục để danh mục nào khách chọn cũng có mặt.
+        Gợi ý cold-start theo các lựa chọn và yêu cầu nhận diện được từ câu mô tả; không dùng hành vi khách khác.
+        Yêu cầu nhận diện được trong mô tả là bộ lọc bắt buộc; checkbox vẫn là sở thích để xếp hạng. Sau khi lọc,
+        xếp trước sản phẩm khớp nhiều tiêu chí hơn; khi khách chọn riêng một tầm giá, ưu tiên giá thực tế theo tầm giá
+        (cao cấp: cao trước, phổ thông: thấp trước). MMR chỉ phân xử khi số tiêu chí, điểm và giá đều bằng nhau.
         """
         m = self.model
         items = m.items
         allowed = self._allowed(exclude) & self._own_model_mask(np.array([], dtype=int))
         category = items["category_id"].to_numpy()
         brand = items["brand_id"].to_numpy()
+        segment = items["price_segment"].to_numpy()
+        price = items["price"].to_numpy(float)
         prior = (items["rating"].to_numpy(float) if "rating" in items else np.zeros(len(items)),
                  items["review_count"].to_numpy(float) if "review_count" in items else np.zeros(len(items)))
-        brands = set(preferences.brand_ids)
-        levels = {PRICE_LEVELS[level] for level in preferences.price_levels if level in PRICE_LEVELS}
-        needs = {need for need in preferences.need_ids if need in m.needs}
+        parsed = _parse_custom_requirements(preferences.custom_requirements, m)
+        custom_text = preferences.custom_requirements.strip()
+        analysis = analyze_custom_requirements(custom_text, m)
+        if custom_text and not analysis["complete"]:
+            return []
 
-        ranked = []                                        # mỗi danh mục: [(dòng, điểm, lý do)] đã xếp
+        brands = set(preferences.brand_ids) | set(parsed.brand_ids)
+        levels = {PRICE_LEVELS[level] for level in preferences.price_levels if level in PRICE_LEVELS}
+        price_order = (-1 if levels == {PRICE_LEVELS["HIGH"]}
+                       else 1 if levels == {PRICE_LEVELS["LOW"]}
+                       else 0)
+        needs = {need for need in (*preferences.need_ids, *parsed.need_ids) if need in m.needs}
+        custom_need_categories = {m.needs[need][0] for need in parsed.need_ids if need in m.needs}
+
+        ranked: dict[int, list[list[tuple[int, float, str]]]] = {}
         for category_id in dict.fromkeys(preferences.category_ids):
+            if parsed.category_ids and category_id not in parsed.category_ids:
+                continue
+            if parsed.need_ids and category_id not in custom_need_categories:
+                continue
             rows = np.flatnonzero(allowed & (category == category_id))
             if rows.size == 0:
                 continue
             brands_here = brands & set(brand[rows].tolist())
             needs_here = {need for need in needs if m.needs[need][0] == category_id}
-            in_brand = np.isin(brand[rows], list(brands_here)) if brands_here else np.ones(rows.size, bool)
-            entries = self._rank_answers(rows[in_brand], brands_here, levels, needs_here, n, prior)
-            if len(entries) < n and not in_brand.all():    # hãng chọn không đủ hàng: bổ sung hãng khác, xếp sau
-                filler = self._rank_answers(rows[~in_brand], set(), levels, needs_here, n - len(entries), prior)
-                entries += [(row, score / 2, reason) for row, score, reason in filler]
-            ranked.append(entries)
+            custom_needs_here = {need for need in parsed.need_ids
+                                 if need in m.needs and m.needs[need][0] == category_id}
+            hard_match = np.ones(rows.size, dtype=bool)
+            if parsed.brand_ids:
+                hard_match &= np.isin(brand[rows], list(parsed.brand_ids))
+            matched = np.ones(rows.size)
+            asked = 1
+            criteria: list[np.ndarray] = []
+            extra_matches = [[] for _ in rows]
+
+            if brands_here:
+                criteria.append(np.isin(brand[rows], list(brands_here)))
+                asked += 1
+            if levels:
+                criteria.append(np.isin(segment[rows], list(levels)))
+                asked += 1
+            if needs_here:
+                for need in sorted(needs_here):
+                    need_match = np.array([need in m.product_needs.get(row, frozenset()) for row in rows])
+                    criteria.append(need_match)
+                    if need in custom_needs_here:
+                        hard_match &= need_match
+                asked += len(needs_here)
+
+            if parsed.price_levels:
+                level_match = np.isin(segment[rows], list(parsed.price_levels))
+                criteria.append(level_match)
+                hard_match &= level_match
+                asked += 1
+                for position in np.flatnonzero(level_match):
+                    extra_matches[position].append("tầm giá " + ", ".join(sorted(parsed.price_levels)).lower())
+
+            if parsed.min_price is not None or parsed.max_price is not None:
+                budget_match = np.ones(rows.size, dtype=bool)
+                if parsed.min_price is not None:
+                    budget_match &= price[rows] >= parsed.min_price
+                if parsed.max_price is not None:
+                    budget_match &= price[rows] <= parsed.max_price
+                criteria.append(budget_match)
+                hard_match &= budget_match
+                asked += 1
+                label = "ngân sách"
+                for position in np.flatnonzero(budget_match):
+                    extra_matches[position].append(label)
+
+            for field, threshold, label in parsed.min_features:
+                if field not in items:
+                    hard_match[:] = False
+                    continue
+                values = items[field].to_numpy(float)[rows]
+                if not np.isfinite(values).any():
+                    hard_match[:] = False
+                    continue
+                feature_match = np.isfinite(values) & (values >= threshold)
+                criteria.append(feature_match)
+                hard_match &= feature_match
+                asked += 1
+                for position in np.flatnonzero(feature_match):
+                    extra_matches[position].append(label)
+
+            if parsed.operating_system:
+                if "operating_system" not in items:
+                    hard_match[:] = False
+                else:
+                    os_values = items["operating_system"].fillna("").astype(str).to_numpy()[rows]
+                    os_match = np.array([
+                        _contains_phrase(_normalize_preference_text(value), parsed.operating_system)
+                        for value in os_values
+                    ])
+                    criteria.append(os_match)
+                    hard_match &= os_match
+                    asked += 1
+                    label = f"hệ điều hành {parsed.operating_system}"
+                    for position in np.flatnonzero(os_match):
+                        extra_matches[position].append(label)
+
+            for field, models, label in (
+                ("cpu_specs", parsed.cpu_models, "CPU"),
+                ("gpu_specs", parsed.gpu_models, "GPU"),
+            ):
+                if not models:
+                    continue
+                if field not in items:
+                    hard_match[:] = False
+                    continue
+                values = items[field].fillna("").astype(str).to_numpy()[rows]
+                specification_match = np.array([
+                    any(_contains_phrase(_normalize_spec_text(value), model_name)
+                        for model_name in models)
+                    for value in values
+                ])
+                criteria.append(specification_match)
+                hard_match &= specification_match
+                asked += 1
+                label = f"{label} " + " / ".join(models)
+                for position in np.flatnonzero(specification_match):
+                    extra_matches[position].append(label)
+
+            if not hard_match.any():
+                continue
+            rows = rows[hard_match]
+            matched = matched[hard_match]
+            criteria = [criterion[hard_match] for criterion in criteria]
+            extra_matches = [matches for matches, keep in zip(extra_matches, hard_match) if keep]
+            if criteria:
+                matched += np.sum(np.column_stack(criteria), axis=1)
+            score = matched / asked
+            match_count = matched.astype(int)
+            for count in np.unique(match_count)[::-1]:
+                group = np.flatnonzero(match_count == count)
+                by_price: dict[float, list[int]] = {}
+                for position in group:
+                    row = int(rows[position])
+                    price_key = (-price[row] if price_order < 0
+                                 else price[row] if price_order > 0
+                                 else 0.0)
+                    by_price.setdefault(float(price_key), []).append(int(position))
+
+                category_list = []
+                for price_key in sorted(by_price):
+                    tied = np.array(by_price[price_key], dtype=int)
+                    tie_rows = rows[tied]
+                    order = self._mmr(tie_rows, score[tied], len(tied), config.MMR_LAMBDA, prior)
+                    for tie_position in order:
+                        position = tied[tie_position]
+                        row = int(rows[position])
+                        category_list.append((
+                            row,
+                            float(score[position]),
+                            self._reason_preferences(
+                                row, brands_here, levels, needs_here,
+                                extra_matches[position],
+                                (int(match_count[position]), asked) if custom_text else None,
+                            ),
+                        ))
+                ranked.setdefault(int(count), []).append(category_list)
 
         result = []
-        for position in range(n):
-            # vị trí thứ `position` của mọi danh mục, điểm cao trước
-            for row, score, reason in sorted((lst[position] for lst in ranked if position < len(lst)),
-                                             key=lambda entry: -entry[1]):
-                if len(result) < n:
+        selected_by_category: Counter[int] = Counter()
+        for count in sorted(ranked, reverse=True):
+            category_lists = ranked[count]
+            for position in range(n):
+                entries = [rows[position] for rows in category_lists if position < len(rows)]
+                entries.sort(key=lambda entry: (-entry[1],
+                                                selected_by_category[int(category[entry[0]])]))
+                for row, score, reason in entries:
+                    if len(result) == n:
+                        return result
                     result.append(Recommendation(items.index[row], score, reason))
+                    selected_by_category[int(category[row])] += 1
         return result
 
-    def _rank_answers(self, rows: np.ndarray, brands: set, levels: set, needs: set, n: int,
-                      prior: tuple) -> list[tuple[int, float, str]]:
-        """Chấm và xếp (MMR) các dòng `rows` của một danh mục: [(dòng, điểm, lý do)]; tầm giá chia trong chính `rows`."""
-        if rows.size == 0:
-            return []
-        items = self.model.items
-        segments = np.full(rows.size, "", dtype=object)
-        if levels and rows.size >= 3:                      # nhóm quá nhỏ thì chia 3 tầm giá không có nghĩa
-            price = items["price"].to_numpy(float)[rows]
-            low, high = np.quantile(price, 1 / 3), np.quantile(price, 2 / 3)
-            segments = np.where(price <= low, "Thấp", np.where(price <= high, "Trung", "Cao")).astype(object)
-        asked_price = bool(segments[0])
-        matched = np.ones(rows.size)
-        asked = 1.0
-        if asked_price:
-            matched += 2 * np.isin(segments, list(levels))
-            asked += 2
-        if needs:
-            matched += [len(self.model.product_needs.get(row, frozenset()) & needs) / len(needs) for row in rows]
-            asked += 1
-        score = matched / asked
-        order = self._mmr(rows, score, n, config.MMR_LAMBDA, prior)
-        return [(rows[p], score[p], self._reason_preferences(rows[p], brands, levels, needs, segments[p]))
-                for p in order]
+    def analyze_requirements(self, text: str) -> dict:
+        return analyze_custom_requirements(text, self.model)
 
-    def _reason_preferences(self, row: int, brands: set, levels: set, needs: set, segment: str = "") -> str:
-        """Lý do cho khách: những câu sản phẩm khớp, và nói rõ khi giá lệch tầm giá khách chọn."""
+    def preference_diagnostics(self, preferences: Preferences, exclude: list[int] | None = None) -> list[str]:
+        """Counts remaining after each mandatory custom filter, for explaining an empty cold-start result."""
+        m = self.model
+        parsed = _parse_custom_requirements(preferences.custom_requirements, m)
+        analysis = analyze_custom_requirements(preferences.custom_requirements, m)
+        if preferences.custom_requirements.strip() and not analysis["complete"]:
+            unsupported = ", ".join(analysis["unrecognized"])
+            return [f"Chưa áp dụng yêu cầu vì chưa nhận diện được: {unsupported}"]
+
+        allowed = self._allowed(exclude) & self._own_model_mask(np.array([], dtype=int))
+        category_ids = list(preferences.category_ids)
+        if category_ids:
+            allowed &= np.isin(m.items["category_id"].to_numpy(), category_ids)
+        rows = np.flatnonzero(allowed)
+        diagnostics = [f"Danh mục đã chọn: còn {len(rows)} sản phẩm"]
+
+        def apply(label: str, matches: np.ndarray) -> None:
+            nonlocal rows
+            previous = len(rows)
+            rows = rows[np.asarray(matches, dtype=bool)]
+            diagnostics.append(f"{label}: {previous} → {len(rows)} sản phẩm")
+
+        if parsed.category_ids:
+            apply("Danh mục trong mô tả", np.isin(
+                m.items["category_id"].to_numpy()[rows], list(parsed.category_ids)))
+        if parsed.brand_ids:
+            brand_names = m.items.loc[m.items["brand_id"].isin(parsed.brand_ids), "brand"]
+            brand_label = ", ".join(brand_names.dropna().astype(str).drop_duplicates())
+            apply(f"Hãng: {brand_label}", np.isin(m.items["brand_id"].to_numpy()[rows], list(parsed.brand_ids)))
+        for need_id in sorted(parsed.need_ids):
+            if need_id in m.needs:
+                apply(f"Nhu cầu: {m.needs[need_id][1]}", np.array([
+                    need_id in m.product_needs.get(row, frozenset()) for row in rows
+                ]))
+        if parsed.price_levels:
+            apply("Tầm giá: " + ", ".join(sorted(parsed.price_levels)).lower(),
+                  np.isin(m.items["price_segment"].to_numpy()[rows], list(parsed.price_levels)))
+        if parsed.min_price is not None or parsed.max_price is not None:
+            prices = m.items["price"].to_numpy(float)[rows]
+            price_match = np.ones(len(rows), dtype=bool)
+            if parsed.min_price is not None:
+                price_match &= prices >= parsed.min_price
+            if parsed.max_price is not None:
+                price_match &= prices <= parsed.max_price
+            apply("Ngân sách", price_match)
+        for field, threshold, label in parsed.min_features:
+            if field not in m.items:
+                apply(label, np.zeros(len(rows), dtype=bool))
+                continue
+            values = m.items[field].to_numpy(float)[rows]
+            apply(label, np.isfinite(values) & (values >= threshold))
+        if parsed.operating_system:
+            values = m.items["operating_system"].fillna("").astype(str).to_numpy()[rows]
+            apply(f"Hệ điều hành: {parsed.operating_system}", np.array([
+                _contains_phrase(_normalize_preference_text(value), parsed.operating_system)
+                for value in values
+            ]))
+        for field, models, label in (
+            ("cpu_specs", parsed.cpu_models, "CPU"),
+            ("gpu_specs", parsed.gpu_models, "GPU"),
+        ):
+            if models:
+                if field not in m.items:
+                    apply(label, np.zeros(len(rows), dtype=bool))
+                    continue
+                values = m.items[field].fillna("").astype(str).to_numpy()[rows]
+                apply(f"{label}: {' / '.join(models)}", np.array([
+                    any(_contains_phrase(_normalize_spec_text(value), model_name)
+                        for model_name in models)
+                    for value in values
+                ]))
+        return diagnostics
+
+    def _reason_preferences(self, row: int, brands: set, levels: set, needs: set,
+                            extra_matches: list[str] | None = None,
+                            match_summary: tuple[int, int] | None = None) -> str:
         m = self.model
         items = m.items
         matched = []
@@ -554,13 +1074,10 @@ class Recommender:
             reason = "Hợp với lựa chọn của bạn: " + " · ".join(matched)
         else:
             reason = "Thuộc danh mục " + str(items["category"].iloc[row]) + " bạn quan tâm"
-        if segment and segment not in levels:
-            rank = {"Thấp": 0, "Trung": 1, "Cao": 2}
-            chosen = [rank[level] for level in levels]
-            if rank[segment] > max(chosen):
-                reason += " · giá cao hơn tầm bạn chọn"
-            elif rank[segment] < min(chosen):
-                reason += " · giá thấp hơn tầm bạn chọn"
+        if extra_matches:
+            reason += " · " + " · ".join(dict.fromkeys(extra_matches))
+        if match_summary:
+            reason += f" · Khớp {match_summary[0]}/{match_summary[1]} tiêu chí"
         return reason
 
     def popular(self, n: int, allowed: np.ndarray | None = None) -> list[Recommendation]:

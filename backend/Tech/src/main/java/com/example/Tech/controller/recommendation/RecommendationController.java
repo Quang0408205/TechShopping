@@ -1,9 +1,11 @@
 package com.example.Tech.controller.recommendation;
 
 import com.example.Tech.dto.request.recommendation.RecommendationRequest;
+import com.example.Tech.dto.request.recommendation.RequirementsPreviewRequest;
 import com.example.Tech.dto.response.common.ApiResult;
 import com.example.Tech.dto.response.recommendation.RecommendationOverviewResponse;
 import com.example.Tech.dto.response.recommendation.RecommendationResponse;
+import com.example.Tech.dto.response.recommendation.RequirementsPreviewResponse;
 import com.example.Tech.service.recommendation.RecommendationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -47,6 +49,13 @@ public class RecommendationController {
             @Valid @RequestBody RecommendationRequest request) {
         Long userId = jwt != null ? Long.valueOf(jwt.getSubject()) : null;
         return ResponseEntity.ok(ApiResult.ok(recommendationService.recommend(userId, request)));
+    }
+
+    @PostMapping("/api/v1/recommendations/requirements-preview")
+    @Operation(summary = "Analyze free-text recommendation requirements before saving them")
+    public ResponseEntity<ApiResult<RequirementsPreviewResponse>> previewRequirements(
+            @Valid @RequestBody RequirementsPreviewRequest request) {
+        return ResponseEntity.ok(ApiResult.ok(recommendationService.previewRequirements(request.customRequirements())));
     }
 
     @PostMapping("/api/v1/admin/recommendations/train")

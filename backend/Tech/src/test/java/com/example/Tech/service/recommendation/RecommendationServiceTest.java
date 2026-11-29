@@ -129,6 +129,38 @@ class RecommendationServiceTest {
     }
 
     @Test
+    void emptyPreferenceResults_returnMandatoryFilterDiagnostics() {
+        when(aiClient.fetchPersonal(null, 4, List.of(), null)).thenReturn(Optional.of(
+                new AiRecommendationClient.PersonalList(List.of(), "PREFERENCES",
+                        List.of("Danh mục: Laptop", "CPU: i7"),
+                        List.of("Danh mục đã chọn: còn 3 sản phẩm", "CPU: i7: 3 → 0 sản phẩm"))));
+        when(productService.getActiveByIds(List.of())).thenReturn(List.of());
+
+        RecommendationResponse response = service.recommend(null,
+                new RecommendationRequest(RecommendationType.PERSONAL, null, 4));
+
+        assertThat(response.requiredConstraints()).containsExactly("Danh mục: Laptop", "CPU: i7");
+        assertThat(response.noMatchDiagnostics()).containsExactly(
+                "Danh mục đã chọn: còn 3 sản phẩm", "CPU: i7: 3 → 0 sản phẩm");
+    }
+
+    @Test
+    void requirementPreview_isForwardedAndAiFailureIsExplicit() {
+        when(aiClient.previewRequirements("Laptop CPU i7")).thenReturn(Optional.of(
+                new AiRecommendationClient.RequirementsPreview(
+                        List.of("Danh mục: Laptop", "CPU: i7"), List.of(), true)));
+
+        var preview = service.previewRequirements("Laptop CPU i7");
+
+        assertThat(preview.recognized()).containsExactly("Danh mục: Laptop", "CPU: i7");
+        assertThat(preview.unrecognized()).isEmpty();
+        assertThat(preview.complete()).isTrue();
+        when(aiClient.previewRequirements("unsupported")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.previewRequirements("unsupported"))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
     void aiDown_personalFallback_hasNoBasis() {
         when(aiClient.fetchPersonal(any(), anyInt(), anyList(), any())).thenReturn(Optional.empty());
         PageResponse<ProductResponse> page = PageResponse.from(new PageImpl<>(List.of(product(5L))));
@@ -139,6 +171,17 @@ class RecommendationServiceTest {
         assertThat(response.source()).isEqualTo(RecommendationService.SOURCE_FALLBACK);
         assertThat(response.basis()).isNull();
         assertThat(response.items()).hasSize(1);
+    }
+
+    @Test
+    void aiDown_customRequirementsDoNotFallBackToUnfilteredProducts() {
+        PreferenceRequest preferences = new PreferenceRequest(List.of(5), null, null, null, "Laptop chỉ dùng Windows");
+        when(aiClient.fetchPersonal(null, 4, List.of(), preferences)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.recommend(null,
+                new RecommendationRequest(RecommendationType.PERSONAL, null, 4, preferences)))
+                .isInstanceOf(BusinessException.class);
+        verify(productService, never()).search(any(), any(Pageable.class));
     }
 
     @Test

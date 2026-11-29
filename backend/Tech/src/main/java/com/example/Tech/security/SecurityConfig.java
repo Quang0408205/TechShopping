@@ -100,7 +100,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/payments/installment/webhook").permitAll()
                         // Stripe webhook: no token, the Stripe-Signature header is checked by CardPaymentService
                         .requestMatchers(HttpMethod.POST, "/api/v1/payments/stripe/webhook").permitAll()                        // recommendations and the chatbot work for guests; a token makes them personal
-                        .requestMatchers(HttpMethod.POST, "/api/v1/recommendations", "/api/v1/chat", "/api/v1/chat/stream")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/recommendations",
+                                "/api/v1/recommendations/requirements-preview", "/api/v1/chat", "/api/v1/chat/stream")
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/chat/*/messages").permitAll()
                         // choices of the shopping-preference questionnaire (guests answer it too)
