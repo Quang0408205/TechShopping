@@ -115,7 +115,23 @@ def test_cross_sell_uses_co_buyer_rules_with_their_reason():
     suggested = rec.cross_sell(1, None, 4)
     assert [r.product_id for r in suggested] == [2]
     assert suggested[0].reason == "Khách mua sản phẩm này cũng mua"
-    assert suggested[0].score == pytest.approx(0.4 + 0.5 * 0.75)
+    assert suggested[0].score == pytest.approx(
+        0.25 + 0.25 * 0.75 + 0.1 * np.log1p(2.5) / np.log(5)
+    )
+
+
+def test_cross_sell_prefers_same_order_evidence_over_co_buyers():
+    model = hand_model()
+    model.co_purchase = {1: [(2, 0.75, 2.5)]}
+    model.co_buyers = {1: [(2, 0.75, 2.5)]}
+    model.relations = pd.DataFrame(columns=["product_id", "related_product_id", "relation_type", "strength"])
+    rec = engine.Recommender(load_interactions=lambda user_id=None: interactions_frame([]))
+    rec._model = model
+
+    suggested = rec.cross_sell(1, None, 4)
+
+    assert suggested[0].reason == "Thường được mua cùng sản phẩm này"
+    assert suggested[0].score == pytest.approx(0.45 + 0.25 * 0.75 + 0.1 * np.log1p(2.5) / np.log(5))
 
 
 def test_cross_sell_rules_drop_accessories_that_do_not_fit_the_device():
@@ -133,21 +149,54 @@ def test_cross_sell_rules_drop_accessories_that_do_not_fit_the_device():
     assert [r.product_id for r in rec.cross_sell(1, None, 4)] == [3, 5]
 
 
-def test_cross_sell_from_an_accessory_suggests_only_devices_it_fits():
-    # đang xem phụ kiện mà gợi ý máy: xét theo chiều máy → phụ kiện. Tai nghe mua kèm điện thoại được;
-    # camera IP thì không (trước đây dữ liệu mô phỏng cho ra "camera IP mua kèm iPhone 18 Pro", laptop)
+def test_cross_sell_applies_compatibility_rules_to_declared_relations_too():
+    model = hand_model()
+    model.items["category"] = ["Điện Thoại", "Phụ Kiện", "Phụ Kiện", "Điện Thoại", "Phụ Kiện"]
+    model.items["name"] = ["vivo Y05e", "Cáp sạc Type-C - Lightning 1m Apple", "Tai nghe Bluetooth Ugreen",
+                           "Galaxy A07", "Pin sạc dự phòng Lenovo"]
+    model.relations = pd.DataFrame(
+        [(1, 2, "ACCESSORY", 0.9), (1, 3, "ACCESSORY", 0.8)],
+        columns=["product_id", "related_product_id", "relation_type", "strength"],
+    )
+    rec = engine.Recommender(load_interactions=lambda user_id=None: interactions_frame([]))
+    rec._model = model
+
+    assert [item.product_id for item in rec.cross_sell(1, None, 4)] == [3]
+
+
+def test_cross_sell_from_an_accessory_keeps_only_compatible_same_order_devices():
+    # Tai nghe mua cùng điện thoại hợp lệ; camera IP không phải phụ kiện tương thích với điện thoại/laptop.
     model = hand_model()
     model.items["brand"] = ["TP-Link", "Apple", "Sony", "Samsung", "Lenovo"]
     model.items["category"] = ["Phụ Kiện", "Điện Thoại", "Phụ Kiện", "Điện Thoại", "Laptop"]
     model.items["name"] = ["Camera IP 360 Độ 2MP TP-Link Tapo C200C", "iPhone 18 Pro",
                            "Tai nghe Bluetooth Chụp Tai Sony WH-CH520", "Galaxy S26", "Lenovo Yoga"]
     model.co_buyers = {1: [(2, 0.9, 3.0), (4, 0.5, 2.0), (5, 0.5, 2.0)], 3: [(2, 0.9, 3.0), (4, 0.5, 2.0)]}
+    model.co_purchase = {3: [(2, 0.9, 3.0), (4, 0.5, 2.0)]}
     model.relations = pd.DataFrame(columns=["product_id", "related_product_id", "relation_type", "strength"])
     rec = engine.Recommender(load_interactions=lambda user_id=None: interactions_frame([]))
     rec._model = model
 
     assert rec.cross_sell(1, None, 4) == []
-    assert [r.product_id for r in rec.cross_sell(3, None, 4)] == [2, 4]
+    assert [item.product_id for item in rec.cross_sell(3, None, 4)] == [2, 4]
+
+
+def test_cross_sell_keeps_same_order_accessory_to_device_evidence():
+    model = hand_model()
+    model.items["brand"] = ["TP-Link", "Apple", "Sony", "Samsung", "Lenovo"]
+    model.items["category"] = ["Phụ Kiện", "Điện Thoại", "Phụ Kiện", "Điện Thoại", "Laptop"]
+    model.items["name"] = ["Camera IP TP-Link Tapo C200C", "iPhone 18 Pro", "Tai nghe Sony WH-CH520",
+                           "Galaxy S26", "Lenovo Yoga"]
+    model.co_purchase = {3: [(2, 0.8, 2.0)]}
+    model.co_buyers = {3: [(4, 0.8, 2.0)]}
+    model.relations = pd.DataFrame(columns=["product_id", "related_product_id", "relation_type", "strength"])
+    rec = engine.Recommender(load_interactions=lambda user_id=None: interactions_frame([]))
+    rec._model = model
+
+    suggested = rec.cross_sell(3, None, 4)
+
+    assert [item.product_id for item in suggested] == [2]
+    assert suggested[0].reason == "Thường được mua cùng sản phẩm này"
 
 
 def test_retraining_is_due_24_hours_after_training_not_after_start_up():
@@ -430,17 +479,15 @@ def test_upsell_same_category_at_most_30_percent_dearer_with_better_specs(toy_re
     assert recs[0].reason.startswith("Nâng cấp RAM 12GB, bộ nhớ 256GB")
 
 
-def test_upsell_never_downgrades_a_spec_and_allows_a_dearer_model_of_the_same_brand(toy_recommender):
-    # iPhone 16e (8 GB, 128 GB, 16,99 triệu): iPhone 17 cùng thông số nhưng cùng hãng, đắt hơn → bản cao hơn cùng dòng;
-    # Galaxy A56 bộ nhớ lớn hơn nhưng RAM kém hơn → không phải nâng cấp (trước đây vẫn được gợi ý)
+def test_upsell_requires_an_improvement_and_never_downgrades_a_spec(toy_recommender):
+    # iPhone 17 cùng hãng nhưng thông số bằng nhau không phải nâng cấp; Galaxy A56 có RAM thấp hơn.
     items = toy_recommender.model.items
     items.loc[1, ["price", "ram_gb_raw", "storage_gb_raw"]] = [19_000_000, 8, 128]
     items.loc[4, ["price", "ram_gb_raw", "storage_gb_raw"]] = [18_000_000, 6, 256]
 
     recs = {r.product_id: r for r in toy_recommender.upsell(2)}
 
-    assert set(recs) == {1, 3}
-    assert recs[1].reason.startswith("Phiên bản cao cấp hơn")
+    assert set(recs) == {3}
 
 
 def test_upsell_of_another_brand_needs_a_better_spec(toy_recommender):
@@ -450,8 +497,8 @@ def test_upsell_of_another_brand_needs_a_better_spec(toy_recommender):
     assert toy_recommender.upsell(2) == []
 
 
-def test_accessory_upsell_keeps_the_kind_and_the_phone_model(toy_recommender):
-    # trước đây ốp lưng được "nâng cấp" lên camera IP, loa Bluetooth vì danh mục Phụ kiện chỉ xét giá
+def test_accessory_upsell_requires_a_measurable_improvement(toy_recommender):
+    # Không có thông số định lượng để so sánh thì giá cao hơn không đủ để gọi là nâng cấp.
     items = toy_recommender.model.items
     rows = [8, 5, 6, 7]
     items.loc[rows, "category_id"] = ACCESSORY
@@ -461,13 +508,114 @@ def test_accessory_upsell_keeps_the_kind_and_the_phone_model(toy_recommender):
                                "Ốp lưng Magnetic iPhone 17 Pro Max TORRAS", "Loa Bluetooth JBL Go 5"]
     items.loc[rows, "price"] = [890_000, 990_000, 950_000, 1_000_000]
 
-    assert [r.product_id for r in toy_recommender.upsell(8)] == [5]
+    assert toy_recommender.upsell(8) == []
+
+
+def test_laptop_upsell_accepts_a_higher_gpu_tier_in_the_same_generation(toy_recommender):
+    items = toy_recommender.model.items
+    items.loc[5, ["cpu_specs", "gpu_specs", "ram_gb_raw", "storage_gb_raw"]] = [
+        "AMD Ryzen 9 8940HX", "NVIDIA GeForce RTX 5050, 8 GB", 16, 512
+    ]
+    items.loc[6, ["cpu_specs", "gpu_specs", "ram_gb_raw", "storage_gb_raw"]] = [
+        "AMD Ryzen 9 8940HX", "NVIDIA GeForce RTX 5060, 8 GB", 16, 512
+    ]
+
+    recs = toy_recommender.upsell(5)
+
+    assert [r.product_id for r in recs] == [6]
+    assert recs[0].reason.startswith("Nâng cấp GPU RTX 5060")
+
+
+def test_laptop_upsell_rejects_an_incomparable_gpu_despite_more_ram(toy_recommender):
+    items = toy_recommender.model.items
+    items.loc[5, ["cpu_specs", "gpu_specs", "ram_gb_raw", "storage_gb_raw"]] = [
+        "AMD Ryzen 9 8940HX", "NVIDIA GeForce RTX 5050, 8 GB", 16, 512
+    ]
+    items.loc[6, ["cpu_specs", "gpu_specs", "ram_gb_raw", "storage_gb_raw"]] = [
+        "Intel Core Ultra 9 288V", "Intel Arc Graphics", 32, 512
+    ]
+
+    assert toy_recommender.upsell(5) == []
+
+
+@pytest.mark.parametrize("missing_field", ["cpu_specs", "gpu_specs"])
+def test_laptop_upsell_requires_cpu_and_gpu_data(toy_recommender, missing_field):
+    items = toy_recommender.model.items
+    items.loc[5, ["cpu_specs", "gpu_specs", "ram_gb_raw", "storage_gb_raw"]] = [
+        "AMD Ryzen 9 8940HX", "NVIDIA GeForce RTX 5050, 8 GB", 16, 512
+    ]
+    items.loc[6, ["cpu_specs", "gpu_specs", "ram_gb_raw", "storage_gb_raw"]] = [
+        "AMD Ryzen 9 8940HX", "NVIDIA GeForce RTX 5050, 8 GB", 32, 512
+    ]
+    items.loc[6, missing_field] = ""
+
+    assert toy_recommender.upsell(5) == []
+
+
+def test_laptop_upsell_rejects_a_lower_gpu_tier_despite_more_ram(toy_recommender):
+    items = toy_recommender.model.items
+    items.loc[5, ["cpu_specs", "gpu_specs", "ram_gb_raw", "storage_gb_raw"]] = [
+        "AMD Ryzen 9 8940HX", "NVIDIA GeForce RTX 5060, 8 GB", 16, 512
+    ]
+    items.loc[6, ["cpu_specs", "gpu_specs", "ram_gb_raw", "storage_gb_raw"]] = [
+        "AMD Ryzen 9 8940HX", "NVIDIA GeForce RTX 5050, 8 GB", 32, 512
+    ]
+
+    assert toy_recommender.upsell(5) == []
+
+
+def test_laptop_upsell_can_compare_apple_cpu_generations(toy_recommender):
+    items = toy_recommender.model.items
+    items.loc[7, ["cpu_specs", "gpu_specs", "ram_gb_raw", "storage_gb_raw"]] = [
+        "Apple M3", "Apple GPU", 16, 256
+    ]
+    items.loc[6, ["name", "category", "brand", "price", "cpu_specs", "gpu_specs",
+                  "ram_gb_raw", "storage_gb_raw"]] = [
+        "MacBook Air M4", "Laptop", "Apple", 32_000_000, "Apple M4", "Apple GPU", 16, 256
+    ]
+    items.loc[5, ["category", "brand", "price", "cpu_specs", "gpu_specs",
+                  "ram_gb_raw", "storage_gb_raw"]] = [
+        "Laptop", "Apple", 30_000_000, "Apple M2", "Apple GPU", 16, 256
+    ]
+
+    recs = toy_recommender.upsell(7)
+
+    assert [r.product_id for r in recs] == [6]
+    assert recs[0].reason.startswith("Nâng cấp CPU Apple M4")
 
 
 def test_similar_stays_in_the_category(toy_recommender):
     ids = [r.product_id for r in toy_recommender.similar(5, n=3)]
 
     assert set(ids) <= {6, 7}
+
+
+def test_similar_ranks_shared_specs_over_brand_and_price(toy_recommender):
+    items = toy_recommender.model.items
+    items.loc[5, ["ram_gb_raw", "storage_gb_raw"]] = [16, 512]
+    items.loc[6, ["ram_gb_raw", "storage_gb_raw"]] = [32, 1024]
+    items.loc[7, ["ram_gb_raw", "storage_gb_raw"]] = [16, 512]
+
+    recs = toy_recommender.similar(5, n=2)
+
+    assert [item.product_id for item in recs] == [7, 6]
+    assert recs[0].score > recs[1].score
+    assert recs[0].score < 0.99
+    assert recs[0].reason.startswith("Thông số tương đồng: RAM, bộ nhớ")
+
+
+def test_similar_laptops_uses_cpu_and_gpu_to_discriminate_close_candidates(toy_recommender):
+    items = toy_recommender.model.items
+    items.loc[5, ["cpu_specs", "gpu_specs"]] = ["AMD Ryzen 9 8940HX", "NVIDIA GeForce RTX 5050, 8 GB"]
+    items.loc[6, ["cpu_specs", "gpu_specs"]] = ["Intel Core i7-14650HX", "NVIDIA GeForce RTX 5050, 8 GB"]
+    items.loc[7, ["cpu_specs", "gpu_specs"]] = ["AMD Ryzen 9 8940HX", "NVIDIA GeForce RTX 5060, 8 GB"]
+    items.loc[7, ["brand", "price"]] = ["Lenovo", 39_000_000]
+
+    recs = toy_recommender.similar(5, n=2)
+
+    assert recs[0].product_id == 7
+    assert "CPU" in recs[0].reason and "GPU" in recs[0].reason
+    assert recs[0].score < 0.99
 
 
 def test_similar_accessory_keeps_the_kind(toy_recommender):

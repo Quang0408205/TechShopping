@@ -1118,8 +1118,8 @@ function renderHomeProductGrids() {
 /*
  * POST /recommendations PERSONAL, 8 sản phẩm (2 hàng). basis BEHAVIOR: theo hành vi của khách; PREFERENCES: khách chưa
  * có hành vi, theo câu trả lời bảng hỏi; POPULAR (chưa có cả hai): hiện lời mời trả lời bảng hỏi thay cho danh sách.
- * Đã đăng nhập thì bấm thẻ được tính vào tỉ lệ bấm. AI_Service ngừng (FALLBACK): danh sách phổ biến, đổi tiêu đề cho
- * đúng. Chỉ gọi khi khu này sắp vào màn hình; lỗi hoặc rỗng thì ẩn cả khu.
+ * Đã đăng nhập thì bấm thẻ được tính vào tỉ lệ bấm. Khối luôn hiện: khách mới thấy lời mời trả lời bảng hỏi, người đã có
+ * dữ liệu thấy danh sách cùng nút cập nhật sở thích. Chỉ gọi khi khu này sắp vào màn hình.
  */
 
 const HOME_RECOMMENDATION_SIZE = 8;
@@ -1134,9 +1134,9 @@ function renderHomeRecommendations() {
         return;
     }
 
-    grid.innerHTML = skeletonProductGrid(HOME_RECOMMENDATION_SIZE);
-
     async function load() {
+
+        grid.innerHTML = skeletonProductGrid(HOME_RECOMMENDATION_SIZE);
 
         try {
 
@@ -1148,6 +1148,12 @@ function renderHomeRecommendations() {
             const items = (result && result.items) || [];
 
             const fromAi = result && result.source === "AI";
+            const editPreferences = document.getElementById("homePreferenceEdit");
+            const hasSavedContext = fromAi && ["BEHAVIOR", "PREFERENCES"].includes(result.basis);
+
+            if (editPreferences) {
+                editPreferences.hidden = !hasSavedContext;
+            }
 
             if (fromAi && result.basis === "POPULAR") {
                 document.getElementById("homeRecommendationNote").textContent =
@@ -1156,14 +1162,14 @@ function renderHomeRecommendations() {
                 return;
             }
 
-            if (!items.length) {
-                section.hidden = true;
-                return;
-            }
-
             if (fromAi && result.basis === "PREFERENCES") {
                 document.getElementById("homeRecommendationTitle").textContent = "Gợi ý theo sở thích của bạn";
-                document.getElementById("homeRecommendationNote").innerHTML = preferenceNoteHtml("index.html");
+                document.getElementById("homeRecommendationNote").textContent =
+                    "Chọn theo sở thích bạn đã trả lời.";
+            } else {
+                document.getElementById("homeRecommendationTitle").textContent = "Gợi ý dành cho bạn";
+                document.getElementById("homeRecommendationNote").textContent =
+                    "Chọn theo những sản phẩm bạn đã xem, thêm vào giỏ và đã mua.";
             }
 
             const personal = isLoggedIn() && fromAi;
@@ -1176,11 +1182,18 @@ function renderHomeRecommendations() {
                     "Sản phẩm nhiều khách xem và mua gần đây.";
             }
 
+            if (!items.length) {
+                grid.innerHTML = emptyStateHtml("Chưa có gợi ý lúc này", "Vui lòng thử lại sau.");
+                return;
+            }
+
             renderRecommendationGrid(grid, items, categories.byId, personal ? "PERSONAL" : null);
 
         } catch (error) {
 
-            section.hidden = true;
+            const retryId = "homeRecommendationsRetryBtn";
+            grid.innerHTML = errorStateHtml(getErrorMessage(error), retryId);
+            document.getElementById(retryId).addEventListener("click", load);
 
         }
 
