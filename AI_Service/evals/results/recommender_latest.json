@@ -1,5 +1,5 @@
 {
-  "evaluatedAt": "2026-11-29T12:53:31",
+  "evaluatedAt": "2026-11-29T18:26:23",
   "n": 10,
   "trainRatio": 0.7,
   "validationRatio": 0.1,
@@ -35,7 +35,7 @@
     "coldStartK": 12
   },
   "bootstrapSamples": 1000,
-  "seconds": 331.3,
+  "seconds": 1394.2,
   "tuning": {
     "als": [
       {
@@ -573,7 +573,7 @@
       "ndcg": 0.0425,
       "hitRate": 0.1378,
       "coverage": 0.2527,
-      "diversity": 0.6355,
+      "diversity": 0.6356,
       "ci": {
         "precision": [
           0.0138,
@@ -1160,25 +1160,25 @@
     "testOrders": 638,
     "itemsWithRules": 14,
     "itemsWithCoBuyers": 100,
-    "withSuggestions": 0.4824,
+    "withSuggestions": 0.4221,
     "rows": [
       {
         "model": "Mua kèm (đang dùng: cùng đơn + khách mua A cũng mua B + phụ kiện)",
-        "hitRate": 0.0302,
-        "precision": 0.0088,
-        "withSuggestions": 0.4824
+        "hitRate": 0.0151,
+        "precision": 0.0038,
+        "withSuggestions": 0.4221
       },
       {
         "model": "Chỉ luật cùng đơn (cách cũ)",
-        "hitRate": 0.0251,
-        "precision": 0.0075,
+        "hitRate": 0.0151,
+        "precision": 0.0038,
         "withSuggestions": 0.4221
       },
       {
         "model": "Chỉ khách mua A cũng mua B",
-        "hitRate": 0.0302,
-        "precision": 0.0088,
-        "withSuggestions": 0.4673
+        "hitRate": 0.0151,
+        "precision": 0.0038,
+        "withSuggestions": 0.3719
       },
       {
         "model": "Bán chạy nhất (baseline)",
@@ -1192,25 +1192,25 @@
         "best": "Mua kèm (đang dùng: cùng đơn + khách mua A cũng mua B + phụ kiện)",
         "other": "Bán chạy nhất (baseline)",
         "metric": "hitRate",
-        "diff": -0.0302,
-        "low": -0.0704,
-        "high": 0.0101,
-        "significant": false
+        "diff": -0.0452,
+        "low": -0.0854,
+        "high": -0.0101,
+        "significant": true
       },
       {
         "best": "Mua kèm (đang dùng: cùng đơn + khách mua A cũng mua B + phụ kiện)",
         "other": "Chỉ luật cùng đơn (cách cũ)",
         "metric": "hitRate",
-        "diff": 0.005,
+        "diff": 0.0,
         "low": 0.0,
-        "high": 0.0201,
+        "high": 0.0,
         "significant": false
       }
     ]
   },
   "upsell": {
     "products": 4302,
-    "withSuggestions": 0.9765,
-    "meanPriceIncrease": 0.0991
+    "withSuggestions": 0.0669,
+    "meanPriceIncrease": 0.1553
   }
 }

@@ -1,4 +1,4 @@
-# Đánh giá offline hệ thống khuyến nghị (2026-11-29 12:53:31)
+# Đánh giá offline hệ thống khuyến nghị (2026-11-29 18:26:23)
 
 - Chia theo thời gian từng người dùng: 70% hành vi đầu để huấn luyện, 10% tiếp theo để tinh chỉnh (validation), 20% cuối để kiểm thử (16692 / 2523 / 5837 lượt).
 - Tham số chọn trên validation (343 người dùng): ALS 16 chiều, λ = 0.1, a = 5.0; α = 0.3; nửa đời giảm trọng số 30 ngày; MMR λ = 0.9; ngưỡng cold-start k = 12.
@@ -9,7 +9,7 @@
 | Mô hình | Precision@10 | Recall@10 | NDCG@10 (KTC 95%) | HitRate@10 | Coverage | Diversity |
 |---|---|---|---|---|---|---|
 | Phổ biến (baseline) | 0.0061 | 0.0329 | 0.0256 (0.0149–0.0371) | 0.0596 | 0.0042 | 0.7319 |
-| Item-kNN (baseline) | 0.0177 | 0.0613 | 0.0425 (0.0321–0.0531) | 0.1378 | 0.2527 | 0.6355 |
+| Item-kNN (baseline) | 0.0177 | 0.0613 | 0.0425 (0.0321–0.0531) | 0.1378 | 0.2527 | 0.6356 |
 | CBF (α=1) | 0.0216 | 0.0805 | 0.0553 (0.0428–0.0670) | 0.1695 | 0.2448 | 0.1659 |
 | CF/ALS (α=0) | 0.0231 | 0.0826 | 0.0542 (0.0421–0.0661) | 0.1639 | 0.0953 | 0.5319 |
 | Hybrid α=0.3 | 0.0266 | 0.0971 | 0.0627 (0.0496–0.0761) | 0.1899 | 0.1204 | 0.4237 |
@@ -89,21 +89,21 @@ Chênh lệch trên cùng người dùng (KTC 95%; không chứa 0 = chênh lệ
 
 ## Mua kèm (638 đơn kiểm thử, 199 cặp đơn – sản phẩm)
 
-Luật cùng đơn học trên 2514 đơn đặt trước; luật "khách mua A cũng mua B" học từ hành vi trước ngày cắt (100 sản phẩm có luật); 48% sản phẩm trong đơn kiểm thử có danh sách mua kèm.
+Luật cùng đơn học trên 2514 đơn đặt trước; luật "khách mua A cũng mua B" học từ hành vi trước ngày cắt (100 sản phẩm có luật); 42% sản phẩm trong đơn kiểm thử có danh sách mua kèm.
 
 | Cách gợi ý | HitRate@4 | Precision@4 | Có gợi ý |
 |---|---|---|---|
-| Mua kèm (đang dùng: cùng đơn + khách mua A cũng mua B + phụ kiện) | 0.0302 | 0.0088 | 48% |
-| Chỉ luật cùng đơn (cách cũ) | 0.0251 | 0.0075 | 42% |
-| Chỉ khách mua A cũng mua B | 0.0302 | 0.0088 | 47% |
+| Mua kèm (đang dùng: cùng đơn + khách mua A cũng mua B + phụ kiện) | 0.0151 | 0.0038 | 42% |
+| Chỉ luật cùng đơn (cách cũ) | 0.0151 | 0.0038 | 42% |
+| Chỉ khách mua A cũng mua B | 0.0151 | 0.0038 | 37% |
 | Bán chạy nhất (baseline) | 0.0603 | 0.0151 | 100% |
 
-- HitRate@4: Mua kèm (đang dùng: cùng đơn + khách mua A cũng mua B + phụ kiện) − Bán chạy nhất (baseline): -0.0302 (KTC 95%: -0.0704 đến +0.0101), chưa đủ chắc chắn
-- HitRate@4: Mua kèm (đang dùng: cùng đơn + khách mua A cũng mua B + phụ kiện) − Chỉ luật cùng đơn (cách cũ): +0.0050 (KTC 95%: +0.0000 đến +0.0201), chưa đủ chắc chắn
+- HitRate@4: Mua kèm (đang dùng: cùng đơn + khách mua A cũng mua B + phụ kiện) − Bán chạy nhất (baseline): -0.0452 (KTC 95%: -0.0854 đến -0.0101), có ý nghĩa
+- HitRate@4: Mua kèm (đang dùng: cùng đơn + khách mua A cũng mua B + phụ kiện) − Chỉ luật cùng đơn (cách cũ): +0.0000 (KTC 95%: +0.0000 đến +0.0000), chưa đủ chắc chắn
 
 ## Nâng cấp
 
-98% trong 4302 sản phẩm đang bán có gợi ý nâng cấp; gợi ý đầu tiên đắt hơn trung bình 10%.
+7% trong 4302 sản phẩm đang bán có gợi ý nâng cấp; gợi ý đầu tiên đắt hơn trung bình 16%.
 
 ## Tinh chỉnh trên validation
 

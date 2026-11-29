@@ -36,7 +36,7 @@ Ngày 27/11/2026 chạy lại **toàn bộ** phép đo. Ngày 29/11/2026 **nạp
 **khác dữ liệu ngày 09/11 và các lần 25–28/11**, nên không so trực tiếp với các số trước đó). Chi tiết và cách đo xem
 mục 9; file gốc ở `evals/results/`.
 
-- Mua kèm, nâng cấp: HitRate@4 vẫn 3,02%, nâng cấp 98% / +10%; chỉ có số sản phẩm có danh sách mua kèm đổi (51% → 48%) vì dữ liệu hành vi mới.
+- **Đo lại 29/11/2026 18:26 trên code đã gồm cold-start và nâng cấp mới của Yle:** các mô hình chính không đổi (Hybrid α = 0,6: NDCG@10 0,0668). Hai mục đổi theo luật mới: nâng cấp **98% → 7%** sản phẩm có gợi ý (gợi ý đầu đắt hơn trung bình 16%) vì chỉ gợi ý khi có thông số chứng minh được cải thiện; mua kèm HitRate@4 **3,02% → 1,51%** (xem mục 9.1).
 - **Kho tri thức RAG được dựng lại** (`scripts.build_index`). Lý do: bảng `kb_chunks` trong database là bản cũ, không khớp
   project. Chunk "Phí giao hàng" vẫn ghi chính sách cũ "đơn từ 10.000.000đ miễn phí giao hàng" (trong khi
   `knowledge/giao-hang.md` đã đổi từ 01/11), và còn 1 chunk của sản phẩm đã xoá ngày 08/11 (4.303 chunk sản phẩm thay
@@ -56,11 +56,11 @@ mục 9; file gốc ở `evals/results/`.
 | | LIKE: có so với bỏ (724 lượt LIKE trong phần học) | −0,0015 (−0,0045 đến +0,0014), chưa đủ chắc chắn | như trên |
 | Khuyến nghị (Amazon Reviews 2023, 20.000 khách thật) | NDCG@10 Hybrid α = 0,2 | **0,0280** (0,0262–0,0297); hơn CBF, kNN, phổ biến có ý nghĩa, ngang ALS (0,0274) | `amazon_cell_latest.md` (**09/11**, không chạy lại: cần tải 4 GB dữ liệu và ~65 phút) |
 | | Mua kèm HitRate@4 | 2,16% (bán chạy nhất: 1,55%; hơn có ý nghĩa) | như trên |
-| Mua kèm (dữ liệu mô phỏng) | HitRate@4 | 3,02% so với bán chạy nhất 6,03% (chênh −3,02 điểm %, chưa đủ chắc chắn; đơn mẫu sinh ngẫu nhiên); 48% sản phẩm có danh sách mua kèm | `recommender_latest.md` |
-| Nâng cấp | Sản phẩm có gợi ý / mức đắt hơn | 98% / +10% | `recommender_latest.md` |
+| Mua kèm (dữ liệu mô phỏng) | HitRate@4 | 1,51% so với bán chạy nhất 6,03% (chênh −4,52 điểm %, KTC −8,54 đến −1,01, **thấp hơn có ý nghĩa**; đơn mẫu sinh ngẫu nhiên); 42% sản phẩm có danh sách mua kèm | `recommender_latest.md` |
+| Nâng cấp | Sản phẩm có gợi ý / mức đắt hơn | 7% / +16% | `recommender_latest.md` |
 | RAG (40 câu, kho đã dựng lại) | Hit@1 / Hit@3 / MRR của `vector` (đang dùng) | **0,850 / 0,925 / 0,899**; keyword 0,700 / 0,825 / 0,765 | `retrieval_latest.md` |
 | Chatbot (30 câu, Qwen3 8B + giám khảo) | Đạt | **28/30 (93%)**, 27,1 giây / câu, 2,0 lần gọi LLM / câu, chi phí 0đ (trước khi dựng lại kho: 27/30, 30,7 giây) | `latest.md` = `20261127-0205.json` |
-| Test | pytest AI Service | **110 đạt** | |
+| Test | pytest AI Service | **113 đạt** | |
 | | JUnit Backend | **922 đạt** (135 lớp; database kiểm thử phải chạy migration `user_preferences.sql` và `preference_custom_requirements.sql`, mục 9.3) | |
 
 Lưu ý khi trích dẫn:
@@ -355,7 +355,7 @@ k = 2 lượt) như bảng trên. API trả thêm `basis`: `BEHAVIOR` / `PREFERE
 | Loại | Điều kiện chọn | Xếp hạng | Ví dụ lý do |
 |---|---|---|---|
 | **SIMILAR** | Cùng danh mục, đang bán; phụ kiện cùng loại (camera IP → camera IP, sạc → sạc), ốp lưng / kính cường lực cùng đời máy | Cosine giữa hai sản phẩm | "Cùng hãng Apple, cùng tầm giá" |
-| **UPSELL** | Cùng danh mục, giá cao hơn tối đa **δ = 30%**, **không kém hơn** ở thông số nào (RAM / bộ nhớ / camera) mà cả hai cùng ghi, và **tốt hơn ít nhất 1 thông số** hoặc **cùng hãng** (đời mới / bản cao hơn cùng dòng: iPhone 17 Pro Max → iPhone 18 Pro Max). Phụ kiện: **cùng loại** (sạc → sạc, tai nghe → tai nghe; `compat.accessory_kind`), ốp lưng / kính cường lực cùng đời máy. Đồng hồ thời trang (không có thông số) chỉ xét giá | Hybrid nếu khách có dữ liệu, ngược lại theo độ giống sản phẩm đang xem | "Nâng cấp camera 50MP, chỉ thêm 3.000.000đ" |
+| **UPSELL** | Cùng danh mục, giá cao hơn tối đa **δ = 30%**, **không kém hơn** ở thông số nào (RAM / bộ nhớ / camera), và **tốt hơn ít nhất 1 thông số** (từ 29/11/2026 hãng / dòng máy không còn là căn cứ nâng cấp; thông số chỉ một bên ghi thì không gợi ý; laptop còn phải so sánh được CPU và GPU, dữ liệu thiếu thì không gợi ý, nên chỉ 7% sản phẩm có gợi ý). Phụ kiện: **cùng loại** (sạc → sạc, tai nghe → tai nghe; `compat.accessory_kind`), ốp lưng / kính cường lực cùng đời máy. Đồng hồ thời trang (không có thông số) chỉ xét giá | Hybrid nếu khách có dữ liệu, ngược lại theo độ giống sản phẩm đang xem | "Nâng cấp camera 50MP, chỉ thêm 3.000.000đ" |
 | **CROSS_SELL** | Quan hệ `ACCESSORY / COMPATIBLE / BOUGHT_TOGETHER` trong `product_relations` + cặp mua **cùng đơn** có **lift > 1** + **"khách mua A cũng mua B"** (đếm theo khách trên toàn lịch sử thêm giỏ / mua, B khác danh mục với A, ít nhất 2 khách chung, lift > 1; `_co_buyers`); cặp từ luật phải qua `compat.compatible` (phụ kiện vừa máy, thiết bị cùng hãng; đang xem phụ kiện thì xét chiều máy → phụ kiện: tai nghe → điện thoại được, camera IP → điện thoại thì không) | 0.6 × mức liên quan + 0.4 × Hybrid (khi đã đăng nhập); mức liên quan: phụ kiện = strength, cùng đơn = 0,5 + 0,5·confidence, cùng khách = 0,4 + 0,5·confidence | "Phụ kiện phù hợp với sản phẩm này" / "Thường được mua cùng sản phẩm này" / "Khách mua sản phẩm này cũng mua" |
 
 Đơn hàng hiện còn ít nên chưa tính được "mua chung" đáng tin. Vì vậy `build_relations.py` tạo **6.191 quan hệ phụ kiện** theo quy tắc:
@@ -895,18 +895,9 @@ Vậy trên dữ liệu mô phỏng, **LIKE không cải thiện được kết 
 
 Phần chưa đánh giá được trên dữ liệu hiện có:
 
-- **Mua kèm:** HitRate@4 = **3,02%**, **thấp hơn "bán chạy nhất" 6,03%** nhưng chưa đủ chắc chắn (199 cặp đơn – sản phẩm;
-  KTC 95% của chênh lệch: −7,0 đến +1,0 điểm %), 48% sản phẩm có danh sách mua kèm. Chỉ luật cùng đơn: 2,51% (42%
-  sản phẩm có gợi ý); cách đang dùng hơn cách cũ +0,50 điểm % (KTC 0,00 đến +2,01, chưa đủ chắc chắn). Đơn hàng mẫu được
-  sinh ngẫu nhiên nên không có cặp "hay mua cùng nhau" thật, nên chưa chứng minh được mua kèm hơn bán chạy trên dữ liệu
-  này (lần 09/11 hai bên bằng nhau, 2,17%). Trên dữ liệu mua hàng thật (mục 9.1c) cách mới hơn bán chạy có ý nghĩa. Điểm
-  này không đo việc gợi ý đúng đời máy hay đúng cổng sạc; phần đó do luật phụ kiện bảo đảm và có test riêng. Từ
-  11/11/2026, đang xem phụ kiện thì chỉ gợi ý máy dùng được phụ kiện đó (bỏ các cặp kiểu "camera IP mua kèm iPhone").
-  Các hằng số của công thức mua kèm (0,5 / 0,4 / 0,6–0,4, mục 4.5) là **heuristic, chưa tuning**: đánh giá chỉ đo kết quả
-  chứ không dò lại các hằng số này.
-- **Nâng cấp:** 98% sản phẩm đang bán có gợi ý nâng cấp, gợi ý đầu tiên đắt hơn trung bình 10%. Từ 11/11/2026 gợi ý
-  không được kém hơn ở thông số nào và phụ kiện phải cùng loại (trước đó 16–21% gợi ý cho laptop, điện thoại, máy tính
-  bảng kém hơn ở một thông số, và ốp lưng được "nâng cấp" lên camera IP, loa).
+- **Mua kèm:** HitRate@4 = **1,51%**, **thấp hơn "bán chạy nhất" 6,03% có ý nghĩa** (199 cặp đơn – sản phẩm; chênh −4,52 điểm %, KTC 95%: −8,54 đến −1,01), 42% sản phẩm có danh sách mua kèm. Chỉ luật cùng đơn cũng 1,51% (42%); chỉ "khách mua A cũng mua B" 1,51% (37%); cách đang dùng không hơn cách cũ (chênh 0,00). Lần đo 29/11 trước khi gộp code Yle ra 3,02% (48%); thay đổi do luật mới của Yle. Đơn hàng mẫu được sinh ngẫu nhiên nên không có cặp "hay mua cùng nhau" thật, nên mua kèm không thể thắng bán chạy trên dữ liệu này. Trên dữ liệu mua hàng thật (mục 9.1c) cách mới hơn bán chạy có ý nghĩa. Điểm này không đo việc gợi ý đúng đời máy hay đúng cổng sạc; phần đó do luật phụ kiện bảo đảm và có test riêng.
+- **Nâng cấp:** chỉ **7%** trong 4.302 sản phẩm đang bán có gợi ý nâng cấp, gợi ý đầu tiên đắt hơn trung bình 16%. Luật mới (Yle): bản cao hơn phải có thông số chứng minh được cải thiện (RAM / bộ nhớ / camera; laptop thêm CPU / GPU so sánh được); giá và hãng không còn là căn cứ nâng cấp; thiếu hoặc không so sánh được dữ liệu thì không gợi ý. Độ phủ thấp là đánh đổi có chủ ý để không gợi ý "nâng cấp" sai.
+- **Dò tham số Tương tự / Nâng cấp / Mua kèm** (`app/recommender/product_tuning.py`, 29/11/2026; `evals/results/product_recommender_tuning_latest.md`): chọn trên validation, kiểm chứng trên phần kiểm thử chưa dùng, so cặp trên cùng người dùng. Cả ba mục đều **không có ứng viên nào hơn tham số hiện tại với KTC 95% dương**, nên giữ nguyên tham số đang chạy: Tương tự (trọng số giá / thông số / hãng) NDCG@4 +0,0028 (KTC −0,0049 đến +0,0103, 261 người dùng); Nâng cấp (δ giá) NDCG@4 +0,0034 (−0,0380 đến +0,0504, chỉ 31 người dùng); Mua kèm HitRate@4 +0,0000, và HitRate@4 so với bán chạy nhất −3,83 điểm % (KTC −7,65 đến 0,00, 98 người dùng). Giới hạn: Tương tự và Nâng cấp dùng lượt thêm giỏ / mua về sau làm thước đo thay thế, không phải lượt khách thật sự nhận gợi ý rồi chấp nhận.
 
 Các phép đo này đã sẵn sàng; chỉ có ý nghĩa khi có hành vi và đơn hàng thật.
 
@@ -986,7 +977,7 @@ Kết quả (chạy lần đầu 08/11/2026, chạy lại 09/11/2026 14:18: số
 
 ### 9.2. Unit test các công thức khuyến nghị (`tests/`)
 
-110 test pytest, không cần database (dữ liệu nhỏ dựng tay trong `tests/conftest.py`):
+113 test pytest, không cần database (dữ liệu nhỏ dựng tay trong `tests/conftest.py`):
 
 - `test_features.py`: r(u,i) = Σ w·ln(1 + n) đúng trọng số từng hành vi (thêm giỏ + bấm = 4,159), giảm còn một nửa
   sau một nửa đời, Min-Max, vector đặc trưng (giá và phân khúc giá trong từng danh mục, RAM / bộ nhớ đọc từ phiên bản);
