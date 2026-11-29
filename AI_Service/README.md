@@ -29,13 +29,14 @@ Phần AI gồm hai chức năng:
 
 ---
 
-## Chỉ số mới nhất (tóm tắt; khuyến nghị đo lại 28/11/2026, các phần còn lại 27/11/2026)
+## Chỉ số mới nhất (tóm tắt; khuyến nghị đo lại 29/11/2026, các phần còn lại 27/11/2026)
 
-Ngày 27/11/2026 chạy lại **toàn bộ** phép đo; ngày 28/11/2026 đo lại **khuyến nghị** sau khi sửa gợi ý theo bảng hỏi ưu tiên (mục 4.4b), trên code hiện tại và database hiện tại (đã dựng lại,
-**khác dữ liệu ngày 09/11**, nên không so trực tiếp với các số trước đó). Chi tiết và cách đo xem mục 9; file gốc ở
-`evals/results/`.
+Ngày 27/11/2026 chạy lại **toàn bộ** phép đo. Ngày 29/11/2026 **nạp lại hành vi mô phỏng có LIKE** (`seed_interactions`:
+871 lượt LIKE, trước đó chỉ có 2) rồi đo lại **khuyến nghị**, trên code hiện tại và database hiện tại (đã dựng lại,
+**khác dữ liệu ngày 09/11 và các lần 25–28/11**, nên không so trực tiếp với các số trước đó). Chi tiết và cách đo xem
+mục 9; file gốc ở `evals/results/`.
 
-- Khuyến nghị, mua kèm, nâng cấp: ra **y hệt** lần 26/11 (cùng dữ liệu, cùng code, cùng hạt giống ngẫu nhiên).
+- Mua kèm, nâng cấp: HitRate@4 vẫn 3,02%, nâng cấp 98% / +10%; chỉ có số sản phẩm có danh sách mua kèm đổi (51% → 48%) vì dữ liệu hành vi mới.
 - **Kho tri thức RAG được dựng lại** (`scripts.build_index`). Lý do: bảng `kb_chunks` trong database là bản cũ, không khớp
   project. Chunk "Phí giao hàng" vẫn ghi chính sách cũ "đơn từ 10.000.000đ miễn phí giao hàng" (trong khi
   `knowledge/giao-hang.md` đã đổi từ 01/11), và còn 1 chunk của sản phẩm đã xoá ngày 08/11 (4.303 chunk sản phẩm thay
@@ -45,16 +46,17 @@ Ngày 27/11/2026 chạy lại **toàn bộ** phép đo; ngày 28/11/2026 đo l�
 
 | Phần | Chỉ số | Giá trị | Nguồn |
 |---|---|---|---|
-| Khuyến nghị (dữ liệu mô phỏng, 548 khách, N = 10) | NDCG@10 **cấu hình đang chạy** (Hybrid α = 0,6 + MMR λ = 0,7) | **0,0802** (KTC 95%: 0,0656–0,0957) | `recommender_latest.md` |
-| | Precision / Recall / HitRate @10 | 0,0308 / 0,0978 / 0,2336 | như trên |
-| | Coverage / Diversity | 18,9% / 0,515 | như trên |
-| | Mô hình **chọn trên validation lần này** (Hybrid α = 0,4, không xếp lại) | NDCG@10 **0,0883** (0,0728–0,1036), P 0,0358, R 0,1128, HitRate 0,2536; thêm MMR λ = 0,8: 0,0823 | như trên |
-| | NDCG@10 các đối chứng: phổ biến / Item-kNN / CBF / ALS | 0,0232 / 0,0596 / 0,0656 / 0,0743 | như trên |
-| | Hybrid α = 0,4 hơn ALS, CBF, kNN, phổ biến | đều có ý nghĩa (+0,0141 / +0,0227 / +0,0287 / +0,0651) | như trên |
-| | Tham số chọn trên validation | ALS 32 chiều λ = 0,1 a = 5; α = 0,4; nửa đời 90 ngày; MMR λ = 0,8; k = 1 (cấu hình đang chạy vẫn là của 09/11: ALS 16, α = 0,6, MMR 0,7, k = 2) | như trên |
+| Khuyến nghị (dữ liệu mô phỏng, 537 khách, N = 10) | NDCG@10 **cấu hình đang chạy** (Hybrid α = 0,6 + MMR λ = 0,7) | **0,0623** (KTC 95%: 0,0500–0,0757) | `recommender_latest.md` |
+| | Precision / Recall / HitRate @10 | 0,0261 / 0,0926 / 0,1899 | như trên |
+| | Coverage / Diversity | 17,0% / 0,471 | như trên |
+| | Mô hình **chọn trên validation lần này** (Hybrid α = 0,3, không xếp lại) | NDCG@10 **0,0627** (0,0496–0,0761), P 0,0266, R 0,0971, HitRate 0,1899; thêm MMR λ = 0,9: 0,0617. Hybrid α = 0,6 không xếp lại: 0,0668 (0,0532–0,0806) | như trên |
+| | NDCG@10 các đối chứng: phổ biến / Item-kNN / CBF / ALS | 0,0256 / 0,0425 / 0,0553 / 0,0542 | như trên |
+| | Hybrid α = 0,3 hơn ALS, kNN, phổ biến có ý nghĩa; hơn CBF **chưa đủ chắc chắn** | +0,0086 / +0,0202 / +0,0371; CBF +0,0074 (−0,0038 đến +0,0182) | như trên |
+| | Tham số chọn trên validation | ALS 16 chiều λ = 0,1 a = 5; α = 0,3 (đường cong phẳng từ 0,3 đến 0,6); nửa đời 30 ngày; MMR λ = 0,9; k = 12 (cấu hình đang chạy vẫn là của 09/11: ALS 16, λ = 1, α = 0,6, nửa đời 90, MMR 0,7, k = 2) | như trên |
+| | LIKE: có so với bỏ (724 lượt LIKE trong phần học) | −0,0015 (−0,0045 đến +0,0014), chưa đủ chắc chắn | như trên |
 | Khuyến nghị (Amazon Reviews 2023, 20.000 khách thật) | NDCG@10 Hybrid α = 0,2 | **0,0280** (0,0262–0,0297); hơn CBF, kNN, phổ biến có ý nghĩa, ngang ALS (0,0274) | `amazon_cell_latest.md` (**09/11**, không chạy lại: cần tải 4 GB dữ liệu và ~65 phút) |
 | | Mua kèm HitRate@4 | 2,16% (bán chạy nhất: 1,55%; hơn có ý nghĩa) | như trên |
-| Mua kèm (dữ liệu mô phỏng) | HitRate@4 | 3,02% so với bán chạy nhất 6,03% (chênh −3,02 điểm %, chưa đủ chắc chắn; đơn mẫu sinh ngẫu nhiên); 51% sản phẩm có danh sách mua kèm | `recommender_latest.md` |
+| Mua kèm (dữ liệu mô phỏng) | HitRate@4 | 3,02% so với bán chạy nhất 6,03% (chênh −3,02 điểm %, chưa đủ chắc chắn; đơn mẫu sinh ngẫu nhiên); 48% sản phẩm có danh sách mua kèm | `recommender_latest.md` |
 | Nâng cấp | Sản phẩm có gợi ý / mức đắt hơn | 98% / +10% | `recommender_latest.md` |
 | RAG (40 câu, kho đã dựng lại) | Hit@1 / Hit@3 / MRR của `vector` (đang dùng) | **0,850 / 0,925 / 0,899**; keyword 0,700 / 0,825 / 0,765 | `retrieval_latest.md` |
 | Chatbot (30 câu, Qwen3 8B + giám khảo) | Đạt | **28/30 (93%)**, 27,1 giây / câu, 2,0 lần gọi LLM / câu, chi phí 0đ (trước khi dựng lại kho: 27/30, 30,7 giây) | `latest.md` = `20261127-0205.json` |
@@ -261,7 +263,7 @@ AI_Service/
 |---|---|---|
 | **CBF** (lọc theo nội dung) | Hồ sơ `p_u` = trung bình có trọng số r(u,i) của các v_i; `Score_CBF = cos(p_u, v_i)` | `engine.py` |
 | **CF / ALS** (lọc cộng tác) | Phân rã ma trận người dùng × sản phẩm theo phản hồi ngầm định: `c_ui = 1 + a·r(u,i)`, nghiệm đóng `x_u = (YᵀY + Yᵀ(C_u−I)Y + λI)⁻¹ YᵀC_u p_u`, luân phiên X và Y | `als.py` |
-| **Hybrid** | Min-Max trên tập ứng viên, `Score = α·S'_CBF + (1−α)·S'_CF`, **α = 0,6** (cấu hình đang chạy, chọn trên validation 09/11; các lần đo 25/11–27/11 chọn α = 0,4, mục 9.1) | `engine.py` |
+| **Hybrid** | Min-Max trên tập ứng viên, `Score = α·S'_CBF + (1−α)·S'_CF`, **α = 0,6** (cấu hình đang chạy, chọn trên validation 09/11; các lần đo 25/11–28/11 chọn α = 0,4 và lần 29/11 (có 871 lượt LIKE) chọn α = 0,3, nhưng đường cong phẳng từ 0,3 đến 0,6, mục 9.1) | `engine.py` |
 
 - **Fold-in:** khi có request, vector của khách được tính lại từ hành vi *hiện tại*, nên hành vi mới phát sinh sau lần huấn luyện gần nhất vẫn được tính.
 - **Huấn luyện:** khoảng 7 giây (25/11/2026: 2.491 người dùng × 4.491 sản phẩm; ALS 16 chiều, λ = 1, a = 5, nửa đời 90 ngày). Tự chạy lại khi mô hình đủ 24 giờ tuổi, tính từ lúc huấn luyện (khởi động lại dịch vụ với mô hình cũ hơn 24 giờ thì huấn luyện lại ngay; trước 11/11/2026 tính từ lúc khởi động, nên máy tắt / mở mỗi ngày thì mô hình không được cập nhật); mô hình lưu ở volume `ai_models`.
@@ -292,7 +294,7 @@ AI_Service/
 | Chưa có hành vi và chưa trả lời bảng hỏi | Web hiện lời mời trả lời thay cho danh sách; API vẫn trả ¾ phổ biến + ¼ mới (`basis = POPULAR`) |
 | Sản phẩm mới chưa ai tương tác | Chỉ có điểm CBF |
 
-Ngưỡng **k = 2** (`REC_COLD_START_K`) được chọn trên validation 09/11 (mục 9.1, bước 5; các lần đo 25/11–27/11 ra k = 1): trước 08/11/2026 cố định k = 5 theo
+Ngưỡng **k = 2** (`REC_COLD_START_K`) được chọn trên validation 09/11 (mục 9.1, bước 5; các lần đo 25/11–28/11 ra k = 1, lần 29/11 ra k = 12 do chênh lệch giữa các mốc nhỏ hơn nhiễu): trước 08/11/2026 cố định k = 5 theo
 thiết kế, nhưng đo theo số lượt thì Hybrid đã tốt hơn chỉ CBF từ lượt thứ 2.
 
 ### 4.4b. Khách mới: bảng hỏi sở thích (từ 09/11/2026, theo góp ý của GVHD)
@@ -761,96 +763,145 @@ Cách đánh giá (khoảng 3 phút):
   luật kết hợp học trên đơn 80% đầu) và nâng cấp.
 - Khoảng tin cậy 95%: bootstrap 1.000 lần theo người dùng (cùng một mẫu cho mọi mô hình); so sánh hai mô hình bằng
   khoảng tin cậy của hiệu NDCG trên cùng người dùng (không chứa 0 = chênh lệch có ý nghĩa).
-- Dữ liệu mô phỏng hiện có trong database (đo 25/11/2026, chạy lại 26/11 và 27/11 ra y hệt; **28/11/2026 18:51** thêm 1 hành vi huấn luyện nên mọi số lệch nhẹ
-  bên dưới): 16.644 / 2.508 / 5.831 hành vi huấn luyện / validation / kiểm thử; tinh chỉnh trên 354 người dùng, kiểm
-  thử 548 người dùng có ≥ 2 lượt, N = 10. Khoảng 7 phút (lần 28/11: 474 giây).
+- Dữ liệu mô phỏng hiện có trong database (đo **29/11/2026**, sau khi nạp lại hành vi mô phỏng có LIKE): 16.692 / 2.523 /
+  5.837 hành vi huấn luyện / validation / kiểm thử; tinh chỉnh trên 343 người dùng, kiểm thử 537 người dùng có ≥ 2 lượt,
+  N = 10. Khoảng 8 phút.
 
-> ⚠️ **Dữ liệu trong database đã khác lần đo 09/11/2026** (database được dựng lại: 2.491 người dùng, chỉ còn 2 lượt LIKE
-> trong phần học thay vì 709). Vì vậy số liệu 25/11 **không so trực tiếp** với các con số ghi trước ngày này (như
-> NDCG 0,0769 của lần 09/11). Báo cáo nên dùng bộ số 25/11 và ghi rõ ngày đo.
+> ⚠️ **Lần đo 09/11/2026 (α = 0,6) chạy trên máy và database khác** (máy của Yle, nhánh `Yle`, commit `c4ab32d`: 709
+> lượt LIKE, 499 khách kiểm thử). Ngày 29/11/2026 nạp lại dữ liệu mô phỏng bằng `seed_interactions` (300 khách, seed 42):
+> có **871 lượt LIKE** (724 trong phần học), trước đó chỉ có 2. Vì vậy số liệu 29/11 **không so trực tiếp** với các lần
+> 25/11–28/11 (rất ít LIKE) và 09/11 (dữ liệu khác). Báo cáo nên dùng bộ số 29/11 và ghi rõ ngày đo.
 
-**Tham số chọn trên validation, lần đo 28/11/2026**  (354 người dùng; các lần 25/11–27/11 chọn đúng các tham số này):
+#### Vì sao cùng một code mà máy khác đo ra α khác (0,6 / 0,4 / 0,3)
 
-| Tham số | Chọn lần 28/11 | Hệ thống đang chạy (cấu hình, chọn lần 09/11) | NDCG@10 validation (lần 28/11) |
+Đã kiểm tra ngày 29/11/2026: chạy **code của nhánh Yle ngày 09/11** (commit `c4ab32d`, `--no-save`) trên database hiện
+tại cho kết quả **giống hệt** code hiện tại đến từng chữ số (α = 0,3, NDCG validation 0,0838, kiểm thử 0,0627). Vậy
+**code không phải nguyên nhân**; khác biệt nằm ở **dữ liệu**.
+
+| Lần đo | Máy | Hành vi huấn luyện / validation / kiểm thử | Khách kiểm thử | α chọn |
+|---|---|---|---|---|
+| 09/11 | Yle | 16.429 / 2.456 / 5.713 | 499 | **0,6** |
+| 08/11 → 28/11 | máy này | 16.643 / 2.508 / 5.831 | 548 (08/11: 319, cách đếm cũ) | 0,4 |
+| 29/11 | máy này, sau khi nạp lại LIKE | 16.692 / 2.523 / 5.837 | 537 | 0,3 |
+
+(Số máy này lấy từ bảng `recommendation_evaluations`; lần 03/11 trên máy này chọn α = 0,5.)
+
+1. **Hai máy chưa bao giờ có cùng dữ liệu hành vi.** Dữ liệu mẫu SQL (`07_sample_sales.sql`, `09_sample_activity.sql`)
+   dùng `setseed` nên máy nào cũng ra như nhau, nhưng hành vi mô phỏng của `seed_interactions.py` thì không, dù cùng
+   `--seed 42`:
+   - `load_catalog` **không có `ORDER BY`**: PostgreSQL trả sản phẩm theo thứ tự lưu vật lý, khác giữa hai database và
+     đổi cả trên cùng máy sau khi sửa giá / nạp lại sản phẩm (máy này: 8 dòng đầu là id 11850, 12015, 12024, 14215…).
+     Cùng một dãy số ngẫu nhiên nhưng danh sách khác thứ tự thì `rng.choices(pool, ...)` chọn ra sản phẩm khác;
+   - giá, khuyến mãi và `total_reviews` (trọng số chọn sản phẩm) khác nhau giữa hai database;
+   - mốc thời gian lấy theo `datetime.now()`, nên chạy ngày khác thì lịch sử dịch theo ngày.
+2. **Đường cong NDCG theo α gần như phẳng trong khoảng 0,3–0,6** (validation 29/11: 0,0838 / 0,0829 / 0,0833 / 0,0816,
+   chênh lớn nhất 0,0022, nhỏ hơn nhiều độ dao động). Quy tắc "lấy α có NDCG cao nhất" trên đường cong phẳng thì chỉ cần
+   dữ liệu lệch một chút là α nhảy giữa 0,3, 0,4, 0,5 và 0,6.
+3. **LIKE không phải nguyên nhân**: đo có / bỏ LIKE chênh −0,0015 (chưa đủ chắc chắn), nên không thể nói "có LIKE thì
+   α = 0,6".
+
+Kết luận: α = 0,6 (cấu hình đang chạy) nằm trong vùng không phân biệt được, và trên kiểm thử 29/11 α = 0,6 còn cao hơn
+α = 0,3 (0,0668 so với 0,0627). Muốn hai máy ra cùng dữ liệu để so sánh với nhau thì phải thêm `order by p.product_id`
+vào `load_catalog` và cố định mốc thời gian của `seed_interactions` (chưa sửa); việc đó giúp so sánh được chứ không làm α
+ra một giá trị định trước.
+
+**Tham số chọn trên validation, lần đo 29/11/2026** (343 người dùng; sau khi nạp lại dữ liệu mô phỏng có LIKE). **Khác các
+lần 25–28/11**: những lần đó (database chỉ có 2 lượt LIKE) chọn ALS 32 chiều λ = 0,1, α = 0,4, nửa đời 90 ngày, MMR
+λ = 0,8, k = 1.
+
+| Tham số | Chọn lần 29/11 | Hệ thống đang chạy (cấu hình, chọn lần 09/11) | NDCG@10 validation (lần 29/11) |
 |---|---|---|---|
-| ALS | 32 chiều, λ = 0,1, a = 5 | 16 chiều, λ = 1, a = 5 | 0,1001 (32 chiều λ 1: 0,0995; 16 chiều λ 1: 0,0637) |
-| α | **0,4** | 0,6 | 0,1254 (α 0,6: 0,1152; ALS riêng 0,1001; CBF riêng 0,0842) |
-| Nửa đời | 90 ngày | 90 ngày | 0,1302 (30 ngày: 0,1262; không giảm: 0,1254) |
-| MMR λ | **0,8** | 0,7 | NDCG 0,1254 = 96% của λ = 1, Diversity 0,540 (λ = 1: 0,418; λ = 0,7: NDCG 0,1143, Diversity 0,631) |
-| Ngưỡng k | **1** lượt | 2 lượt | Hybrid ≥ CBF từ lượt đầu (0,1219 so với 0,1105) |
+| ALS | 16 chiều, λ = 0,1, a = 5 | 16 chiều, λ = 1, a = 5 | 0,0734 (16 chiều λ 1: 0,0728; 32 chiều λ 0,1: 0,0720) |
+| α | **0,3** | 0,6 | 0,0838 (α 0,4: 0,0829; 0,5: 0,0833; 0,6: 0,0816; ALS riêng 0,0734; CBF riêng 0,0602) |
+| Nửa đời | **30 ngày** | 90 ngày | 0,0933 (90 ngày: 0,0907; không giảm: 0,0838) |
+| MMR λ | **0,9** | 0,7 | NDCG 0,0914 = 98% của λ = 1, Diversity 0,480 (λ = 1: 0,429; λ = 0,7: NDCG 0,0790, Diversity 0,637) |
+| Ngưỡng k | **12** lượt | 2 lượt | Hybrid ≥ CBF từ m = 12 (0,1625 so với 0,1349); ở m = 1 đến 8 hai bên xấp xỉ nhau |
 
-Trên dữ liệu hiện tại, validation chọn tham số khác cấu hình đang chạy (cấu hình trong `config.py` vẫn là của lần 09/11:
-α = 0,6, ALS 16 chiều, MMR λ = 0,7, k = 2). Đổi sang bộ mới bằng biến môi trường `REC_ALPHA`, `REC_MMR_LAMBDA`,
-`REC_COLD_START_K` (và ALS bằng `ALS_FACTORS`, `ALS_REGULARIZATION`, `ALS_CONFIDENCE`) rồi huấn luyện lại; **chưa đổi** vì cần bạn quyết định
-(tham số tốt nhất thay đổi theo dữ liệu, xem mục 9.1c: trên Amazon α = 0,2).
+Validation chọn tham số khác cấu hình đang chạy (cấu hình trong `config.py` vẫn là của lần 09/11: α = 0,6, ALS 16 chiều
+λ = 1, MMR λ = 0,7, k = 2, nửa đời 90 ngày). Đổi sang bộ mới bằng biến môi trường `REC_ALPHA`, `REC_MMR_LAMBDA`,
+`REC_COLD_START_K`, `REC_HALF_LIFE_DAYS` (và ALS bằng `ALS_REGULARIZATION`) rồi huấn luyện lại; **chưa đổi** vì các giá
+trị này gần nhau về điểm số (xem phần "Về α" bên dưới) và tham số tốt nhất thay đổi theo dữ liệu (mục 9.1c: trên Amazon
+α = 0,2).
 
-| λ của MMR (validation 28/11) | 1 (không xếp lại) | 0,9 | **0,8** | 0,7 | 0,6 | 0,5 |
+| λ của MMR (validation 29/11) | 1 (không xếp lại) | **0,9** | 0,8 | 0,7 | 0,6 | 0,5 |
 |---|---|---|---|---|---|---|
-| NDCG@10 | 0,1302 | 0,1276 | **0,1254** | 0,1143 | 0,1021 | 0,0898 |
-| Diversity | 0,418 | 0,470 | **0,540** | 0,631 | 0,735 | 0,797 |
+| NDCG@10 | 0,0933 | **0,0914** | 0,0876 | 0,0790 | 0,0661 | 0,0557 |
+| Diversity | 0,429 | **0,480** | 0,550 | 0,637 | 0,730 | 0,790 |
 
-Kết quả trên tập kiểm thử (đúng = mọi tương tác, 548 người dùng):
+Kết quả trên tập kiểm thử (đúng = mọi tương tác, 537 người dùng):
 
 | Mô hình | Precision@10 | Recall@10 | NDCG@10 (KTC 95%) | HitRate@10 | Coverage | Diversity |
 |---|---|---|---|---|---|---|
-| Phổ biến (đối chứng) | 0.0075 | 0.0436 | 0.0232 (0.0162–0.0311) | 0.0748 | 0.4% | 0.639 |
-| Item–item kNN (đối chứng) | 0.0254 | 0.0785 | 0.0596 (0.0474–0.0723) | 0.1898 | 24.9% | 0.624 |
-| CBF (α = 1) | 0.0259 | 0.0861 | 0.0656 (0.0540–0.0790) | 0.2117 | 24.3% | 0.172 |
-| CF / ALS (α = 0) | 0.0305 | 0.0940 | 0.0743 (0.0605–0.0880) | 0.2172 | 12.6% | 0.629 |
-| **Hybrid α = 0,4 (chọn trên validation, không xếp lại)** | **0.0358** | **0.1128** | **0.0883 (0.0728–0.1036)** | **0.2536** | 16.5% | 0.431 |
-| Hybrid α = 0,4 + MMR λ = 0,8 (chọn trên validation) | 0.0318 | 0.1013 | 0.0823 (0.0676–0.0975) | 0.2354 | 16.2% | 0.548 |
-| Hybrid α = 0,6 (không xếp lại) | 0.0307 | 0.0972 | 0.0809 (0.0656–0.0969) | 0.2281 | 23.2% | 0.313 |
-| **Hybrid α = 0,6 + MMR λ = 0,7 (cấu hình đang chạy)** | **0.0308** | **0.0978** | **0.0802 (0.0656–0.0957)** | **0.2336** | 18.9% | **0.515** |
+| Phổ biến (đối chứng) | 0.0061 | 0.0329 | 0.0256 (0.0149–0.0371) | 0.0596 | 0.4% | 0.732 |
+| Item–item kNN (đối chứng) | 0.0177 | 0.0613 | 0.0425 (0.0321–0.0531) | 0.1378 | 25.3% | 0.636 |
+| CBF (α = 1) | 0.0216 | 0.0805 | 0.0553 (0.0428–0.0670) | 0.1695 | 24.5% | 0.166 |
+| CF / ALS (α = 0) | 0.0231 | 0.0826 | 0.0542 (0.0421–0.0661) | 0.1639 | 9.5% | 0.532 |
+| **Hybrid α = 0,3 (chọn trên validation, không xếp lại)** | 0.0266 | 0.0971 | 0.0627 (0.0496–0.0761) | 0.1899 | 12.0% | 0.424 |
+| Hybrid α = 0,3 + MMR λ = 0,9 (chọn trên validation) | 0.0264 | 0.0947 | 0.0617 (0.0494–0.0750) | 0.1899 | 11.6% | 0.472 |
+| **Hybrid α = 0,6 (không xếp lại)** | **0.0276** | **0.1007** | **0.0668 (0.0532–0.0806)** | **0.2067** | 21.3% | 0.279 |
+| Hybrid α = 0,6 + MMR λ = 0,7 (cấu hình đang chạy) | 0.0261 | 0.0926 | 0.0623 (0.0500–0.0757) | 0.1899 | 17.0% | 0.471 |
 
-Chênh lệch NDCG@10 của Hybrid α = 0,4 trên cùng người dùng: hơn ALS +0,0141 (KTC 95%: +0,0070 đến +0,0206), hơn CBF
-+0,0227 (+0,0121 đến +0,0339), hơn kNN +0,0287 (+0,0189 đến +0,0392), hơn danh sách phổ biến +0,0651 (+0,0475 đến
-+0,0821): **cả bốn đều có ý nghĩa**. Khác lần 09/11 (khi Hybrid chỉ hơn CBF chưa đủ chắc chắn), lần này Hybrid hơn **cả hai
-thành phần** của nó; ALS (0,0743) cũng mạnh hơn CBF (0,0656). CBF vẫn làm
-danh sách kém đa dạng (0,17).
+**Về α:** validation chọn α = 0,3 (NDCG 0,0838) nhưng đường cong **gần như phẳng** từ 0,3 đến 0,6 (0,4: 0,0829; 0,5:
+0,0833; 0,6: 0,0816), còn trên kiểm thử α = 0,6 lại cao hơn α = 0,3 (0,0668 so với 0,0627). Chênh lệch giữa các α trong
+khoảng này nhỏ hơn khoảng tin cậy, nên **α = 0,6 của cấu hình đang chạy vẫn là lựa chọn chấp nhận được**. Khi bị hỏi vì
+sao đang chạy 0,6 mà validation ra 0,3, câu trả lời trung thực là: vùng α từ 0,3 đến 0,6 không phân biệt được trên dữ
+liệu này; α = 0,6 từng được chọn ở lần 09/11 khi có 709 lượt LIKE.
 
-**MMR đánh đổi độ chính xác lấy độ đa dạng:** so với Hybrid α = 0,4 không xếp lại trên cùng người dùng, độ đa dạng tăng
-+0,118 (KTC 95%: +0,110 đến +0,125; 0,43 → 0,55), còn NDCG giảm 0,0060 (−0,0091 đến −0,0028, **có ý nghĩa**, khoảng 7%).
+Chênh lệch NDCG@10 của Hybrid α = 0,3 trên cùng người dùng: hơn ALS +0,0086 (KTC 95%: +0,0031 đến +0,0143) có ý nghĩa,
+hơn kNN +0,0202 (+0,0111 đến +0,0295) có ý nghĩa, hơn danh sách phổ biến +0,0371 (+0,0215 đến +0,0533) có ý nghĩa, còn hơn
+CBF +0,0074 (−0,0038 đến +0,0182) **chưa đủ chắc chắn**. Khác lần 25–28/11 (khi Hybrid hơn cả CBF lẫn ALS có ý nghĩa):
+lần này Hybrid chỉ hơn ALS, kNN và phổ biến có ý nghĩa; CBF (0,0553) và ALS (0,0542) gần bằng nhau. CBF vẫn làm danh
+sách kém đa dạng (0,17).
 
-Chỉ tính thêm giỏ / mua là đúng (399 người dùng): Hybrid α = 0,4 NDCG 0,0592 (0,0439–0,0779), có MMR 0,0550, CBF 0,0550,
-ALS 0,0492, kNN 0,0452, phổ biến 0,0233; Hybrid α = 0,6 + MMR λ = 0,7 (cấu hình đang chạy) 0,0522. Hybrid hơn ALS (+0,0100,
-KTC +0,0026 đến +0,0196), kNN và phổ biến có ý nghĩa; hơn CBF (+0,0042, KTC −0,0077 đến +0,0173) chưa đủ chắc chắn.
+**MMR đánh đổi độ chính xác lấy độ đa dạng:** so với Hybrid α = 0,3 không xếp lại trên cùng người dùng, độ đa dạng tăng
++0,048 (KTC 95%: +0,044 đến +0,053, có ý nghĩa; 0,424 → 0,472), còn NDCG giảm 0,0010 (−0,0031 đến +0,0009, chưa đủ chắc
+chắn). Lần này λ = 0,9 gần như không tốn độ chính xác.
+
+Chỉ tính thêm giỏ / mua là đúng (385 người dùng): Hybrid α = 0,6 NDCG 0,0451 (0,0305–0,0618), Hybrid α = 0,3 0,0399, CBF
+0,0398, ALS 0,0300, kNN 0,0271, phổ biến 0,0213; Hybrid α = 0,6 + MMR λ = 0,7 (cấu hình đang chạy) 0,0405. Hybrid α = 0,3
+hơn ALS (+0,0099, KTC +0,0007 đến +0,0189), kNN và phổ biến có ý nghĩa; hơn CBF (+0,0001, KTC −0,0105 đến +0,0110) chưa
+đủ chắc chắn.
 
 **Cold-start: NDCG@10 theo số lượt của khách mới** (kiểm thử, cắt lịch sử của khoảng 90 khách còn m lượt đầu; bảng
 validation dùng để chọn k nằm trong `recommender_latest.md`):
 
 | Số lượt m | Phổ biến | Chỉ CBF | Hybrid (ALS từ lượt đầu) |
 |---|---|---|---|
-| 1 | 0,037 | 0,141 | 0,158 |
-| 2 | 0,036 | 0,160 | 0,182 |
-| 3 | 0,036 | 0,162 | 0,188 |
-| 5 | 0,034 | 0,164 | 0,211 |
-| 8 | 0,028 | 0,165 | 0,222 |
-| 12 | 0,028 | 0,164 | 0,209 |
+| 1 | 0,033 | 0,166 | 0,160 |
+| 2 | 0,033 | 0,169 | 0,177 |
+| 3 | 0,034 | 0,174 | 0,184 |
+| 5 | 0,035 | 0,172 | 0,165 |
+| 8 | 0,031 | 0,159 | 0,162 |
+| 12 | 0,027 | 0,171 | 0,184 |
 
-- Hybrid hơn chỉ CBF ở **mọi** số lượt kể cả lượt đầu, cả trên validation (m = 1: 0,1219 so với 0,1105) lẫn kiểm thử,
-  nên quy tắc "k = m nhỏ nhất mà từ đó Hybrid không kém CBF" cho **k = 1** (lần 09/11 cho k = 2). Cả CBF và Hybrid đều
-  hơn hẳn danh sách phổ biến ngay từ lượt đầu, và càng nhiều lượt càng chính xác.
-- 171 khách **thật sự chỉ có 1 lượt** (khách mẫu chỉ có 1 đơn hàng): CBF 0,0174 so với phổ biến 0,0181, chênh −0,0006
-  (KTC −0,020 đến +0,021) = **ngang nhau**. Lần 09/11 danh sách phổ biến hơn CBF có ý nghĩa; nay không còn. Đơn hàng
-  mẫu không theo sở thích từng khách, và đây là dữ liệu giả nên chưa kết luận được cho khách thật; cần đo lại khi có
-  hành vi thật. Khách như vậy đã có bảng hỏi sở thích (mục 4.4b) thay cho danh sách phổ biến.
+- Cả CBF và Hybrid đều hơn hẳn danh sách phổ biến (gấp khoảng 5 lần) ngay từ lượt đầu. Hybrid **không** hơn CBF đều ở mọi
+  số lượt: kém ở m = 1 và 5, hơn ở m = 2, 3, 12 (mỗi mốc chỉ ~90 khách nên chênh lệch nhỏ là nhiễu).
+- Quy tắc "k = m nhỏ nhất mà từ đó Hybrid không kém CBF" chạy trên **validation** ra **k = 12**, vì ở m = 5 và 8 trên
+  validation Hybrid kém CBF một chút (0,1546 so với 0,1566; 0,1709 so với 0,1743). Các lần 25/11–28/11 (rất ít LIKE) ra
+  k = 1, lần 09/11 ra k = 2. Chênh lệch giữa các mốc nhỏ hơn độ nhiễu, nên **chưa đổi** cấu hình k = 2.
+- 171 khách **thật sự chỉ có 1 lượt** (khách mẫu chỉ có 1 đơn hàng): CBF 0,0175 so với phổ biến 0,0153, chênh +0,0023
+  (KTC −0,0174 đến +0,0217) = **ngang nhau**. Đơn hàng mẫu không theo sở thích từng khách, và đây là dữ liệu giả nên chưa
+  kết luận được cho khách thật. Khách như vậy đã có bảng hỏi sở thích (mục 4.4b) thay cho danh sách phổ biến.
 
-**Danh sách yêu thích (LIKE): có so với bỏ.** Database hiện chỉ có **2 lượt LIKE** trong phần học, nên phép so sánh không
-còn ý nghĩa (NDCG 0,0823 so với 0,0822, chênh +0,0001, KTC −0,0011 đến +0,0015). Lần 09/11 (709 lượt LIKE) cũng ra
-chênh lệch chưa đủ chắc chắn (+0,0027). Cơ chế LIKE vẫn được ghi và dùng đúng (r(u,i) có thêm trọng số 3); tác dụng thật
-chỉ đo được khi có khách thật dùng trái tim. Dữ liệu mô phỏng khi đó theo giả định "thích = dấu hiệu sẽ mua"
-(`seed_interactions.py`).
+**Danh sách yêu thích (LIKE): có so với bỏ.** Phần học hiện có **724 lượt LIKE** (871 lượt trong toàn bộ dữ liệu; nạp lại
+bằng `seed_interactions` ngày 29/11/2026, trước đó chỉ có 2 lượt). Có LIKE: NDCG 0,0617 (0,0497–0,0756); bỏ LIKE:
+0,0633 (0,0509–0,0773); chênh −0,0015 (KTC −0,0045 đến +0,0014) = **chưa đủ chắc chắn**. Chỉ tính thêm giỏ / mua: chênh
+−0,0025 (−0,0059 đến +0,0001), cũng chưa đủ chắc chắn. Lần 09/11 (709 lượt LIKE) ra +0,0027, cũng chưa đủ chắc chắn.
+Vậy trên dữ liệu mô phỏng, **LIKE không cải thiện được kết quả** dù đã có đủ số lượt; cơ chế vẫn được ghi và dùng đúng
+(r(u,i) có thêm trọng số 3), tác dụng thật chỉ đo được khi có khách thật dùng trái tim. Dữ liệu mô phỏng theo giả định
+"thích = dấu hiệu sẽ mua" (`seed_interactions.py`).
 
 Phần chưa đánh giá được trên dữ liệu hiện có:
 
 - **Mua kèm:** HitRate@4 = **3,02%**, **thấp hơn "bán chạy nhất" 6,03%** nhưng chưa đủ chắc chắn (199 cặp đơn – sản phẩm;
-  KTC 95% của chênh lệch: −7,0 đến +1,0 điểm %), 51% sản phẩm có danh sách mua kèm. Chỉ luật cùng đơn: 2,51% (42%
-  sản phẩm có gợi ý). Đơn hàng mẫu được sinh ngẫu nhiên nên không có cặp "hay mua cùng nhau" thật, nên chưa chứng minh
-  được mua kèm hơn bán chạy trên dữ liệu này (lần 09/11 hai bên bằng nhau, 2,17%). Trên dữ liệu mua hàng thật (mục 9.1c)
-  cách mới hơn bán chạy có ý nghĩa. Điểm này không đo việc gợi ý đúng đời máy hay đúng cổng sạc; phần đó do luật phụ
-  kiện bảo đảm và có test riêng. Từ 11/11/2026, đang xem phụ kiện thì chỉ gợi ý máy dùng được phụ kiện đó
-  (bỏ các cặp kiểu "camera IP mua kèm iPhone"): đo lại 26/11 HitRate không đổi, sản phẩm có danh sách mua kèm giảm từ
-  61% xuống 51%.
+  KTC 95% của chênh lệch: −7,0 đến +1,0 điểm %), 48% sản phẩm có danh sách mua kèm. Chỉ luật cùng đơn: 2,51% (42%
+  sản phẩm có gợi ý); cách đang dùng hơn cách cũ +0,50 điểm % (KTC 0,00 đến +2,01, chưa đủ chắc chắn). Đơn hàng mẫu được
+  sinh ngẫu nhiên nên không có cặp "hay mua cùng nhau" thật, nên chưa chứng minh được mua kèm hơn bán chạy trên dữ liệu
+  này (lần 09/11 hai bên bằng nhau, 2,17%). Trên dữ liệu mua hàng thật (mục 9.1c) cách mới hơn bán chạy có ý nghĩa. Điểm
+  này không đo việc gợi ý đúng đời máy hay đúng cổng sạc; phần đó do luật phụ kiện bảo đảm và có test riêng. Từ
+  11/11/2026, đang xem phụ kiện thì chỉ gợi ý máy dùng được phụ kiện đó (bỏ các cặp kiểu "camera IP mua kèm iPhone").
+  Các hằng số của công thức mua kèm (0,5 / 0,4 / 0,6–0,4, mục 4.5) là **heuristic, chưa tuning**: đánh giá chỉ đo kết quả
+  chứ không dò lại các hằng số này.
 - **Nâng cấp:** 98% sản phẩm đang bán có gợi ý nâng cấp, gợi ý đầu tiên đắt hơn trung bình 10%. Từ 11/11/2026 gợi ý
   không được kém hơn ở thông số nào và phụ kiện phải cùng loại (trước đó 16–21% gợi ý cho laptop, điện thoại, máy tính
   bảng kém hơn ở một thông số, và ốp lưng được "nâng cấp" lên camera IP, loa).

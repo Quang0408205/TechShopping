@@ -1,7 +1,7 @@
 # Bộ câu hỏi bảo vệ phần AI (Khuyến nghị + Chatbot RAG)
 
 Tài liệu ôn bảo vệ: **A. Chỉ số mới nhất**, **B. Lý thuyết các mô hình**, **C. Câu hỏi và cách trả lời**.
-Số liệu lấy từ [README.md](README.md) và `evals/results/`. Đo khuyến nghị ngày 28/11/2026, các phần còn lại 27/11/2026,
+Số liệu lấy từ [README.md](README.md) và `evals/results/`. Đo khuyến nghị ngày 29/11/2026, các phần còn lại 27/11/2026,
 riêng Amazon là số 09/11/2026. Khi trả lời hãy luôn nói rõ **ngày đo** và **dữ liệu mô phỏng hay dữ liệu thật**.
 
 > Nguyên tắc trả lời: (1) nói thẳng điểm yếu trước khi hội đồng chỉ ra; (2) mọi lựa chọn đều có lý do hoặc có số đo;
@@ -11,25 +11,29 @@ riêng Amazon là số 09/11/2026. Khi trả lời hãy luôn nói rõ **ngày �
 
 ## A. Chỉ số mới nhất (tóm tắt)
 
-### A1. Khuyến nghị (dữ liệu mô phỏng: 548 khách kiểm thử, N = 10)
+### A1. Khuyến nghị (dữ liệu mô phỏng: 537 khách kiểm thử, N = 10; đo 29/11/2026 sau khi nạp lại 871 lượt LIKE)
 
 | Mô hình | NDCG@10 (KTC 95%) | Precision | Recall | HitRate | Coverage | Diversity |
 |---|---|---|---|---|---|---|
-| Phổ biến | 0,0232 (0,0162–0,0311) | 0,0075 | 0,0436 | 0,0748 | 0,4% | 0,639 |
-| Item–item kNN | 0,0596 (0,0474–0,0723) | 0,0254 | 0,0785 | 0,1898 | 24,9% | 0,624 |
-| CBF (α = 1) | 0,0656 (0,0540–0,0790) | 0,0259 | 0,0861 | 0,2117 | 24,3% | 0,172 |
-| ALS (α = 0) | 0,0743 (0,0605–0,0880) | 0,0305 | 0,0940 | 0,2172 | 12,6% | 0,629 |
-| **Hybrid α = 0,4** (chọn trên validation, không MMR) | **0,0883** (0,0728–0,1036) | 0,0358 | 0,1128 | 0,2536 | 16,5% | 0,431 |
-| Hybrid α = 0,4 + MMR λ = 0,8 | 0,0823 (0,0676–0,0975) | 0,0318 | 0,1013 | 0,2354 | 16,2% | 0,548 |
-| **Hybrid α = 0,6 + MMR λ = 0,7 (cấu hình đang chạy)** | 0,0802 (0,0656–0,0957) | 0,0308 | 0,0978 | 0,2336 | 18,9% | 0,515 |
+| Phổ biến | 0,0256 (0,0149–0,0371) | 0,0061 | 0,0329 | 0,0596 | 0,4% | 0,732 |
+| Item–item kNN | 0,0425 (0,0321–0,0531) | 0,0177 | 0,0613 | 0,1378 | 25,3% | 0,636 |
+| CBF (α = 1) | 0,0553 (0,0428–0,0670) | 0,0216 | 0,0805 | 0,1695 | 24,5% | 0,166 |
+| ALS (α = 0) | 0,0542 (0,0421–0,0661) | 0,0231 | 0,0826 | 0,1639 | 9,5% | 0,532 |
+| **Hybrid α = 0,3** (chọn trên validation, không MMR) | 0,0627 (0,0496–0,0761) | 0,0266 | 0,0971 | 0,1899 | 12,0% | 0,424 |
+| Hybrid α = 0,3 + MMR λ = 0,9 (chọn trên validation) | 0,0617 (0,0494–0,0750) | 0,0264 | 0,0947 | 0,1899 | 11,6% | 0,472 |
+| Hybrid α = 0,6 (không MMR) | **0,0668** (0,0532–0,0806) | 0,0276 | 0,1007 | 0,2067 | 21,3% | 0,279 |
+| **Hybrid α = 0,6 + MMR λ = 0,7 (cấu hình đang chạy)** | 0,0623 (0,0500–0,0757) | 0,0261 | 0,0926 | 0,1899 | 17,0% | 0,471 |
 
-- Hybrid α = 0,4 hơn **cả bốn** đối chứng có ý nghĩa: ALS +0,0141, CBF +0,0227, kNN +0,0287, phổ biến +0,0651 (KTC đều không chứa 0).
-- MMR so với không xếp lại: Diversity +0,118 (có ý nghĩa), NDCG −0,0060 (có ý nghĩa, khoảng 7%).
-- Tham số chọn trên validation (354 khách): ALS 32 chiều, λ = 0,1, a = 5; α = 0,4; nửa đời 90 ngày; MMR λ = 0,8; k = 1.
-  **Cấu hình đang chạy vẫn là của lần 09/11** (ALS 16 chiều, λ = 1, α = 0,6, MMR 0,7, k = 2).
-- Cold-start (NDCG@10 theo số lượt m): m = 1: phổ biến 0,037 / CBF 0,141 / Hybrid 0,158; m = 8: 0,028 / 0,165 / 0,222.
-- Khách thật sự chỉ có 1 lượt (171 khách): CBF 0,0174 so với phổ biến 0,0181, ngang nhau.
-- Mua kèm (mô phỏng): HitRate@4 = 3,02% so với bán chạy nhất 6,03% (chưa đủ chắc chắn); 51% sản phẩm có danh sách mua kèm.
+- Hybrid α = 0,3 hơn **ba** đối chứng có ý nghĩa: ALS +0,0086, kNN +0,0202, phổ biến +0,0371 (KTC đều không chứa 0); hơn CBF
+  +0,0074 (−0,0038 đến +0,0182) **chưa đủ chắc chắn**. (Lần 25–28/11, khi database gần như không có LIKE, Hybrid hơn cả CBF có ý nghĩa.)
+- MMR so với không xếp lại: Diversity +0,048 (có ý nghĩa), NDCG −0,0010 (chưa đủ chắc chắn): λ = 0,9 gần như không tốn độ chính xác.
+- Tham số chọn trên validation (343 khách): ALS 16 chiều, λ = 0,1, a = 5; α = 0,3; nửa đời 30 ngày; MMR λ = 0,9; k = 12.
+  **Cấu hình đang chạy vẫn là của lần 09/11** (ALS 16 chiều, λ = 1, α = 0,6, nửa đời 90 ngày, MMR 0,7, k = 2).
+  Đường cong α trên validation **gần như phẳng** từ 0,3 đến 0,6 (0,0838 / 0,0829 / 0,0833 / 0,0816), nên α = 0,6 vẫn chấp nhận được.
+- LIKE (724 lượt trong phần học): có LIKE 0,0617 so với bỏ LIKE 0,0633, chênh −0,0015 (−0,0045 đến +0,0014), chưa đủ chắc chắn.
+- Cold-start (NDCG@10 theo số lượt m): m = 1: phổ biến 0,033 / CBF 0,166 / Hybrid 0,160; m = 3: 0,034 / 0,174 / 0,184; m = 12: 0,027 / 0,171 / 0,184.
+- Khách thật sự chỉ có 1 lượt (171 khách): CBF 0,0175 so với phổ biến 0,0153, ngang nhau.
+- Mua kèm (mô phỏng): HitRate@4 = 3,02% so với bán chạy nhất 6,03% (chưa đủ chắc chắn); 48% sản phẩm có danh sách mua kèm.
 - Nâng cấp: 98% sản phẩm có gợi ý, đắt hơn trung bình +10%.
 
 ### A2. Khuyến nghị trên dữ liệu thật (Amazon Reviews 2023, Cell Phones & Accessories, 20.000 khách, đo 09/11)
@@ -172,18 +176,37 @@ chạy nhanh. Mạng nơ-ron cần nhiều dữ liệu hơn nhiều so với và
 Hai điểm khác thang đo: cosine nằm 0..1, còn tích vô hướng của ALS không bị chặn. Không chuẩn hoá thì α không còn là "tỉ lệ đóng góp" thật.
 Chuẩn hoá trên tập ứng viên của từng khách nên so sánh được trong phạm vi một danh sách.
 
-**Q5. α chọn thế nào? Vì sao 0,6 đang chạy mà validation lại ra 0,4?**
-α chọn trên validation bằng cách thử 0, 0,1, …, 1 và lấy NDCG@10 cao nhất. Cấu hình đang chạy (0,6) là kết quả lần 09/11 trên **database cũ**.
-Database dựng lại ngày 25/11 (LIKE giảm từ 709 còn 2) nên các lần đo 25–28/11 đều ra 0,4. Chưa đổi vì tham số tốt nhất phụ thuộc dữ liệu
-(trên Amazon là 0,2). Đổi chỉ cần `REC_ALPHA=0.4` rồi train lại. Sẵn sàng trả lời: "chênh giữa 0,4 và 0,6 là 0,0883 so với 0,0809".
+**Q5. α chọn thế nào? Vì sao 0,6 đang chạy mà validation lại ra 0,3?**
+α chọn trên validation bằng cách thử 0, 0,1, …, 1 và lấy NDCG@10 cao nhất. Cấu hình đang chạy (0,6) là kết quả lần 09/11, đo **trên máy của Yle**
+(709 lượt LIKE). Trên máy này, các lần đo 08/11 và 25–28/11 (chỉ 2 lượt LIKE) ra 0,4. **Ngày 29/11 nạp lại dữ liệu mô phỏng có 871 lượt LIKE** thì validation
+ra **0,3**, không quay về 0,6. Lý do chi tiết ở Q5b. Điểm quan trọng: đường cong NDCG validation **gần như phẳng** từ 0,3 đến 0,6 (0,0838 / 0,0829 / 0,0833 / 0,0816) và trên kiểm thử
+α = 0,6 còn cao hơn α = 0,3 (0,0668 so với 0,0627), nên vùng 0,3–0,6 không phân biệt được trên dữ liệu này. Vì vậy **không nên nói "LIKE làm α ra 0,6"**: LIKE không
+cải thiện kết quả có ý nghĩa (Q31). Chưa đổi vì tham số tốt nhất phụ thuộc dữ liệu (trên Amazon là 0,2). Đổi chỉ cần `REC_ALPHA=0.3` rồi train lại.
+
+**Q5b. Cùng một code, vì sao người khác (Yle) đo ra α = 0,6 còn em đo ra 0,4 rồi 0,3?**
+Vì **dữ liệu khác, không phải code khác**. Đã kiểm chứng ngày 29/11: chạy code của nhánh Yle ngày 09/11 (commit `c4ab32d`) trên database hiện tại
+thì ra **giống hệt** code hiện tại (α = 0,3, NDCG validation 0,0838, kiểm thử 0,0627). Ba nguyên nhân:
+1. **Hai máy chưa bao giờ có cùng dữ liệu hành vi.** Máy Yle 09/11: 16.429 / 2.456 / 5.713 hành vi (huấn luyện / validation / kiểm thử), 499 khách
+   kiểm thử; máy em 08–28/11: 16.643 / 2.508 / 5.831, 548 khách; 29/11: 16.692 / 2.523 / 5.837, 537 khách. Dữ liệu mẫu SQL có `setseed` nên giống
+   nhau, nhưng `seed_interactions.py` thì không, dù cùng `--seed 42`: hàm `load_catalog` **không có `ORDER BY`** nên PostgreSQL trả sản phẩm theo thứ
+   tự lưu trên đĩa (khác giữa hai database), cùng dãy số ngẫu nhiên mà danh sách khác thứ tự thì chọn ra sản phẩm khác; thêm vào đó giá, khuyến mãi,
+   số đánh giá (trọng số chọn) khác nhau và mốc thời gian lấy theo `datetime.now()`.
+2. **Đường cong α phẳng**: NDCG validation 0,3 / 0,4 / 0,5 / 0,6 = 0,0838 / 0,0829 / 0,0833 / 0,0816, chênh lớn nhất 0,0022, nhỏ hơn nhiều độ dao
+   động. Lấy "α cao nhất" trên đường cong phẳng thì dữ liệu lệch một chút là α nhảy giữa 0,3 và 0,6.
+3. **LIKE không phải nguyên nhân** (có / bỏ LIKE chênh −0,0015, chưa đủ chắc chắn).
+
+Câu trả lời ngắn cho hội đồng: "Trên dữ liệu mô phỏng, NDCG theo α phẳng trong khoảng 0,3–0,6; validation chọn 0,3, 0,4 hay 0,6 tuỳ bộ dữ liệu và khác
+biệt không có ý nghĩa thống kê. Hệ thống giữ α = 0,6 (chọn ngày 09/11), trên kiểm thử 29/11 α = 0,6 còn cao hơn α = 0,3 (0,0668 so với 0,0627). Khi có
+hành vi thật sẽ chọn lại α bằng đúng quy trình này." Điểm yếu nên tự nêu: script sinh dữ liệu chưa tái lập được giữa hai máy (thiếu `ORDER BY`, mốc
+thời gian theo ngày chạy); sửa thì hai máy so sánh được với nhau, nhưng không làm α ra một giá trị định trước.
 
 **Q6. Vì sao α khác nhau giữa dữ liệu mô phỏng (0,4–0,6) và Amazon (0,2)?**
 Khách mô phỏng được sinh theo đúng danh mục / hãng / tầm giá (chính là thuộc tính CBF dùng) nên CBF có lợi thế. Trên hành vi thật, người
 mua phụ kiện cần đồ **bổ trợ**, không cần thêm món giống món đã mua, nên CBF yếu (NDCG 0,0062) và α nhỏ. Kết luận: α phải chọn lại khi có
 khách thật; quy trình và nút "Đánh giá lại" ở trang admin đã sẵn sàng.
 
-**Q7. Vì sao chọn nửa đời 90 ngày?**
-Thử không giảm / 30 / 90 ngày trên validation; 90 ngày cho NDCG cao nhất (0,1302 so với 30 ngày 0,1262, không giảm 0,1254). Ý nghĩa: sở thích
+**Q7. Vì sao đang chạy nửa đời 90 ngày mà validation lần 29/11 chọn 30 ngày?**
+Thử không giảm / 30 / 90 ngày trên validation; lần 25–28/11 90 ngày cao nhất (0,1302 so với 30 ngày 0,1262, không giảm 0,1254); lần 29/11 30 ngày cao nhất (0,0933 so với 90 ngày 0,0907, không giảm 0,0838), chênh nhỏ nên giữ 90. Ý nghĩa: sở thích
 đổi theo thời gian nhưng không quá nhanh. Trên Amazon (14 năm) lại chọn "không giảm" vì dữ liệu trải rất dài.
 
 **Q8. Vì sao trọng số hành vi là 1, 2, 3, 4, 5?**
@@ -194,21 +217,25 @@ Xếp theo mức cam kết (xem < bấm < thích < thêm giỏ < mua), thang tuy
 Để xem đi xem lại nhiều lần không làm điểm tăng vô hạn: xem 3 lần chỉ nặng hơn xem 1 lần khoảng 2 lần, không phải 3 lần. Một lần PURCHASE (5·ln2 = 3,47)
 vẫn nặng hơn xem 10 lần (1·ln11 = 2,40).
 
-**Q10. Vì sao MMR λ = 0,7 (đang chạy) mà validation chọn 0,8?**
+**Q10. Vì sao MMR λ = 0,7 (đang chạy) mà validation chọn 0,9?**
 Quy tắc chọn λ **không lấy NDCG cao nhất** (sẽ luôn là λ = 1, tức không xếp lại), mà lấy λ có Diversity cao nhất trong các λ còn giữ ≥ 95% NDCG của λ = 1.
-Lần 28/11: λ = 0,8 giữ 96% NDCG (0,1254) và Diversity 0,540. λ = 0,7 chỉ còn 0,1143 (88%). Số 0,7 là của lần 09/11.
+Lần 29/11: λ = 0,9 giữ 98% NDCG (0,0914 so với 0,0933) và Diversity 0,480; λ = 0,8 chỉ còn 0,0876 (94%, dưới ngưỡng) nên bị loại; λ = 0,7 còn 0,0790 (85%). Số 0,7 là của lần 09/11
+(các lần 25–28/11 chọn 0,8). Trên kiểm thử, λ = 0,9 làm NDCG −0,0010 (chưa đủ chắc chắn), Diversity +0,048.
 
-**Q11. Vì sao ngưỡng cold-start k = 2 (đang chạy) mà đo ra k = 1?**
+**Q11. Vì sao ngưỡng cold-start k = 2 (đang chạy) mà đo ra k = 12?**
 k là số lượt tối thiểu để dùng Hybrid thay vì chỉ CBF. Đo bằng cách cắt lịch sử của 30% khách còn m lượt đầu rồi so CBF với Hybrid: lần 09/11 Hybrid
-bắt đầu không kém CBF từ lượt 2, các lần 25–28/11 từ lượt 1 (0,1219 so với 0,1105). Trước đó k cố định = 5 theo thiết kế, đo ra thì quá thận trọng.
+bắt đầu không kém CBF từ lượt 2, các lần 25–28/11 từ lượt 1, lần 29/11 từ lượt 12 (0,1625 so với 0,1349) vì ở m = 5 và 8 Hybrid kém CBF một chút. Mỗi mốc chỉ ~90 khách,
+chênh lệch nhỏ hơn nhiễu, nên **quy tắc này kém ổn định** (ra 2, 1, 12 tuỳ dữ liệu) và chưa đổi cấu hình. Trên kiểm thử cả CBF và Hybrid đều hơn danh sách phổ biến
+khoảng 5 lần ngay từ lượt đầu, đó mới là kết luận chắc.
 
-**Q12. Vì sao ALS 32 chiều λ = 0,1 trong validation mà đang chạy 16 chiều λ = 1?**
-Cấu hình đang chạy là lần 09/11. Trên dữ liệu hiện tại 32 chiều λ = 0,1 cho ALS NDCG 0,1001 so với 16 chiều λ = 1 là 0,0637 (validation). Chưa
-đổi để không thay mô hình đang phục vụ khi chưa quyết định cùng lúc (α, MMR, k, ALS đều phải đổi theo bộ mới). Có thể đổi bằng biến môi trường.
+**Q12. Vì sao ALS 16 chiều λ = 0,1 trong validation mà đang chạy 16 chiều λ = 1?**
+Cấu hình đang chạy là lần 09/11. Trên dữ liệu hiện tại hai bộ gần như bằng nhau (validation: 0,0734 so với 0,0728); 32 chiều chỉ 0,0720 và 64 chiều thấp hơn nữa, nên **không có lợi khi tăng số chiều**.
+Các lần 25–28/11 (ít LIKE) lại chọn 32 chiều, một lần nữa cho thấy các lựa chọn gần nhau thì kết quả đổi theo dữ liệu. Có thể đổi bằng biến môi trường.
 
 **Q13. Có nên đổi sang bộ tham số mới ngay không? Nếu bạn là hội đồng thì bạn thấy sao?**
-Nên đổi sang bộ validation chọn (α = 0,4, MMR 0,8, k = 1, ALS 32 chiều) vì trên test đều tốt hơn (NDCG 0,0823 so với 0,0802, và Hybrid
-không MMR 0,0883). Lý do chưa đổi là cần đo lại toàn bộ và cập nhật báo cáo cho khớp; nên nói rõ đây là quyết định về quy trình, không phải do mô hình mới kém.
+Không cần vội: lần 29/11 trên kiểm thử bộ validation chọn (α = 0,3 + MMR 0,9: NDCG 0,0617) **không tốt hơn** cấu hình đang chạy (0,0623) và thấp hơn Hybrid α = 0,6 không MMR (0,0668);
+các bộ nằm trong khoảng tin cậy của nhau. Đổi tham số lúc này không có lợi chắc chắn mà làm lệch toàn bộ số liệu báo cáo. Hợp lý hơn: giữ cấu hình, nêu rõ validation không phân biệt được vùng α 0,3–0,6,
+và chọn lại khi có hành vi thật của khách.
 
 **Q14. Làm sao biết tham số không bị "đẹp nhờ chọn trên chính tập kiểm thử"?**
 Chia theo thời gian từng khách: **70% huấn luyện, 10% validation, 20% kiểm thử**. Tham số chọn trên validation (học trên 70%). Báo cáo: học lại trên 70 + 10%
@@ -218,8 +245,8 @@ rồi chấm trên 20% cuối, không tham gia chọn tham số nào.
 Chia ngẫu nhiên làm mô hình "nhìn thấy tương lai" (học hành vi sau để đoán hành vi trước), số đẹp giả. Chia theo thời gian đúng với cách dùng thật: dự đoán điều khách làm **tiếp theo**.
 
 **Q16. Chọn tham số mà dùng ma trận 18 bộ ALS, có sợ overfit validation không?**
-Có rủi ro nhỏ (354 khách). Giảm bằng cách: chọn tuần tự từng nhóm (không dò lưới toàn bộ), báo cáo trên tập test độc lập, KTC bootstrap, và các lần đo
-25/11–28/11 đều ra cùng tham số (ổn định).
+Có rủi ro (343 khách) và **tham số không hoàn toàn ổn định**: các lần 25–28/11 ra α 0,4 / MMR 0,8 / k 1 / nửa đời 90, lần 29/11 ra α 0,3 / MMR 0,9 / k 12 / nửa đời 30 (đổi vì thêm LIKE). Giảm rủi ro
+bằng cách: chọn tuần tự từng nhóm (không dò lưới toàn bộ), báo cáo trên tập test độc lập, KTC bootstrap, và giữ cấu hình khi các lựa chọn không khác nhau có ý nghĩa (Q5, Q13).
 
 **Q17. Vì sao upsell chọn δ = 30%?**
 Là ngưỡng thiết kế: khách thường chấp nhận trả thêm tới khoảng 30% cho bản tốt hơn; trên 30% là sang phân khúc khác. **Không tuning**; có thể trả lời
@@ -238,8 +265,8 @@ Chống overfit: phạt độ lớn vector ẩn. λ nhỏ (0,1) hợp khi dữ l
 ### C2. Về chỉ số, cách đánh giá
 
 **Q21. Vì sao NDCG@10 chỉ có 0,08? Có thấp quá không?**
-Chọn 10 trong 4.302 sản phẩm, đoán ngẫu nhiên có Precision ~0,001. Phải đọc **tương đối**: Hybrid hơn danh sách phổ biến 3,8 lần (0,0883 so với 0,0232) và hơn
-mọi đối chứng có ý nghĩa. HitRate 0,23 = khoảng 1/4 số khách có ít nhất 1 món trúng trong 10 gợi ý. Bài toán top-N trên catalogue lớn cho số thấp là bình thường (Amazon: 0,028).
+Chọn 10 trong 4.302 sản phẩm, đoán ngẫu nhiên có Precision ~0,001. Phải đọc **tương đối**: Hybrid hơn danh sách phổ biến khoảng 2,5 lần (0,0627–0,0668 so với 0,0256) và hơn
+ALS, kNN, phổ biến có ý nghĩa. HitRate 0,19–0,21 = khoảng 1/5 số khách có ít nhất 1 món trúng trong 10 gợi ý. Bài toán top-N trên catalogue lớn cho số thấp là bình thường (Amazon: 0,028).
 
 **Q22. NDCG khác Recall ở điểm nào? Vì sao chọn NDCG là chỉ số chính?**
 Recall chỉ đếm trúng; NDCG còn thưởng trúng ở **vị trí đầu** (vị trí 1 được 1 điểm, vị trí 10 được 0,29). Khách thường chỉ nhìn vài sản phẩm đầu nên NDCG phản ánh trải nghiệm thật hơn.
@@ -249,7 +276,7 @@ Khách quan tâm 5 sản phẩm, gợi ý 10, trúng ở vị trí 1 và 6: DCG 
 NDCG = 1,356 / 2,949 = **0,46**. Nếu hai món trúng ở vị trí 9 và 10 thì chỉ còn 0,20.
 
 **Q24. "Đúng" được định nghĩa là gì?**
-Hai cách: mọi tương tác trong phần chấm mà chưa gặp khi học, hoặc chỉ tính thêm giỏ / mua (tín hiệu mạnh). Cách sau: Hybrid α = 0,4 NDCG 0,0592, hơn ALS có ý nghĩa nhưng hơn CBF (+0,0042) **chưa đủ chắc chắn**.
+Hai cách: mọi tương tác trong phần chấm mà chưa gặp khi học, hoặc chỉ tính thêm giỏ / mua (tín hiệu mạnh). Cách sau (385 khách): Hybrid α = 0,3 NDCG 0,0399, hơn ALS có ý nghĩa (+0,0099) nhưng hơn CBF (+0,0001) **chưa đủ chắc chắn**; Hybrid α = 0,6 0,0451.
 
 **Q25. Khoảng tin cậy 95% là gì, so sánh hai mô hình thế nào?**
 Bootstrap 1.000 lần theo người dùng, dùng cùng một mẫu cho mọi mô hình. Khi so hai mô hình tính KTC của **hiệu số trên cùng khách**; KTC không chứa 0 thì chênh lệch là thật, chứa 0 thì chưa đủ chắc chắn.
@@ -258,7 +285,7 @@ Bootstrap 1.000 lần theo người dùng, dùng cùng một mẫu cho mọi mô
 Vì KTC từng mô hình rộng do khách khác nhau nhiều, nhưng hiệu số trên **cùng khách** hẹp hơn nhiều (ví dụ hơn ALS: +0,0070 đến +0,0206, không chứa 0). So hiệu số mới là phép so sánh đúng.
 
 **Q27. Coverage thấp (16–19%) có vấn đề không?**
-Coverage = tỉ lệ sản phẩm từng được gợi ý cho ai đó. Danh sách phổ biến chỉ 0,4%, Hybrid 16–19%. Thấp hơn 100% vì khách mô phỏng chỉ tập trung vào một số danh mục / hãng. MMR giúp tăng nhẹ ở α = 0,6 (18,9% so với 23,2% khi không MMR, nhưng Diversity tăng). Không đặt mục tiêu 100%.
+Coverage = tỉ lệ sản phẩm từng được gợi ý cho ai đó. Danh sách phổ biến chỉ 0,4%, Hybrid 12–21% (α = 0,3: 12,0%; α = 0,6: 21,3%; cấu hình đang chạy 17,0%). Thấp hơn 100% vì khách mô phỏng chỉ tập trung vào một số danh mục / hãng. Lưu ý: α nhỏ nghiêng về ALS nên Coverage thấp hơn (ALS riêng 9,5%), α lớn nghiêng về CBF nên Coverage cao hơn (CBF riêng 24,5%). Không đặt mục tiêu 100%.
 
 **Q28. Dữ liệu mô phỏng thì kết quả có giá trị gì?**
 Chỉ có giá trị **so sánh tương đối** giữa các mô hình trên cùng dữ liệu. Rủi ro lớn nhất là dữ liệu thiên vị CBF (sinh theo danh mục / hãng / tầm giá). Để giảm rủi ro đã chạy **nguyên vẹn quy trình** trên Amazon Reviews 2023 (20.000 khách thật), kết quả Hybrid vẫn cao nhất.
@@ -270,10 +297,10 @@ Hybrid +0,0006 so với ALS (KTC −0,0000 đến +0,0012, chạm 0) nên **ngan
 Là baseline cộng tác kinh điển, đơn giản, không cần huấn luyện. Nếu mô hình phức tạp không hơn kNN thì không đáng dùng. Hybrid hơn kNN +0,0287 (có ý nghĩa).
 
 **Q31. LIKE có thật sự giúp không?**
-Cơ chế chạy đúng (trọng số 3, có test). Nhưng database hiện chỉ có **2 lượt LIKE** trong phần học nên không đo được tác dụng (chênh +0,0001). Lần 09/11 (709 LIKE) cũng chưa đủ chắc chắn (+0,0027). Phải nói trung thực: chưa chứng minh được.
+Cơ chế chạy đúng (trọng số 3, có test). Ngày 29/11 đã nạp lại dữ liệu mô phỏng có **724 lượt LIKE** trong phần học (trước đó chỉ 2) và đo lại: có LIKE 0,0617, bỏ LIKE 0,0633, chênh **−0,0015** (−0,0045 đến +0,0014), **chưa đủ chắc chắn**; chỉ tính thêm giỏ / mua: −0,0025 (−0,0059 đến +0,0001). Lần 09/11 (709 LIKE) ra +0,0027, cũng chưa đủ chắc chắn. Kết luận trung thực: **LIKE không cải thiện kết quả có ý nghĩa** trên dữ liệu mô phỏng dù đã có đủ số lượt (phần lớn LIKE đã trùng với CBF / hành vi khác); tác dụng thật chỉ đo được khi có khách thật dùng trái tim.
 
 **Q32. Vì sao khách chỉ có 1 lượt mà CBF không hơn danh sách phổ biến?**
-171 khách đó là khách mẫu chỉ có đúng 1 đơn hàng sinh ngẫu nhiên, không theo sở thích khách, nên CBF không có thông tin để học (0,0174 so với 0,0181, ngang nhau). Đây là giới hạn của dữ liệu giả; cần đo lại khi có hành vi thật. Với khách như vậy đã có bảng hỏi sở thích.
+171 khách đó là khách mẫu chỉ có đúng 1 đơn hàng sinh ngẫu nhiên, không theo sở thích khách, nên CBF không có thông tin để học (0,0175 so với 0,0153, ngang nhau). Đây là giới hạn của dữ liệu giả; cần đo lại khi có hành vi thật. Với khách như vậy đã có bảng hỏi sở thích.
 
 **Q33. Mua kèm HitRate 3,02% thấp hơn bán chạy nhất 6,03%, vậy cross-sell vô dụng?**
 Không kết luận như vậy: (1) chênh lệch chưa đủ chắc chắn (KTC −7,0 đến +1,0 điểm %), chỉ 199 cặp; (2) đơn hàng mẫu **sinh ngẫu nhiên**, không có cặp mua cùng thật nên không thể thắng bán chạy; (3) HitRate không đo việc gợi ý **đúng đời máy, đúng cổng sạc** (do luật `compat` đảm bảo, có test riêng); (4) trên Amazon (đơn thật) cách đang dùng **hơn bán chạy có ý nghĩa** (2,16% so với 1,55%).
@@ -282,7 +309,7 @@ Không kết luận như vậy: (1) chênh lệch chưa đủ chắc chắn (KTC
 Số liệu offline là của mô hình **chưa có bộ lọc này**. Chạy thử ngày 09/11 với bộ lọc bật thì chỉ λ của MMR đổi (0,7 → 0,8). Đã ghi rõ trong README mục 11.
 
 **Q35. Phép đo có lặp lại được không?**
-Có: hạt giống ngẫu nhiên cố định, lần 25, 26, 27/11 ra y hệt; 28/11 lệch nhẹ vì database thêm đúng 1 hành vi huấn luyện lúc 18:51. Mỗi lần chạy ghi vào `evals/results/` và bảng `recommendation_evaluations`.
+Có: hạt giống ngẫu nhiên cố định, lần 25, 26, 27/11 ra y hệt; 28/11 lệch nhẹ vì database thêm đúng 1 hành vi huấn luyện lúc 18:51; 29/11 khác hẳn vì **chủ động nạp lại dữ liệu mô phỏng** (seed 42, 300 khách, mốc thời gian tính từ lúc chạy nên lịch sử dịch theo ngày). Nghĩa là số liệu chỉ lặp lại khi dữ liệu không đổi. Mỗi lần chạy ghi vào `evals/results/` và bảng `recommendation_evaluations`.
 
 **Q36. Có đo hiệu quả trên web (CTR) chưa?**
 Đã có cơ chế: mỗi sản phẩm hiển thị được lưu, bấm trong 1 ngày tính là click, thêm giỏ / mua trong 7 ngày là chuyển đổi; xem ở trang admin. **Chưa có số** vì chưa có khách thật.
@@ -300,7 +327,7 @@ Khách hiếm khi chấm sao; hành vi (xem, bấm, thêm giỏ, mua) có nhiề
 
 **Q40. Cold-start xử lý thế nào ở ba tình huống (khách mới, sản phẩm mới, hệ thống mới)?**
 - Khách mới chưa có hành vi: **bảng hỏi sở thích** (danh mục > hãng > tầm giá > nhu cầu).
-- Khách có 1 lượt: chỉ CBF (hoặc Hybrid nếu k = 1).
+- Khách có 1 lượt: chỉ CBF (hoặc Hybrid nếu k nhỏ; cấu hình đang chạy k = 2).
 - Sản phẩm mới: chỉ có điểm CBF (chưa có vector ALS).
 - Hệ thống mới chưa có hành vi nào: danh sách phổ biến / theo đánh giá, quan hệ phụ kiện theo quy tắc cho mua kèm.
 
@@ -333,7 +360,7 @@ Nếu `(1−α)·S_cf > α·S_cbf` thì lý do theo CF: nêu sản phẩm khách
 ALS nén thông tin vào vector ẩn nên xử lý được dữ liệu thưa và chạy nhanh. kNN item–item chỉ làm đối chứng và thua Hybrid có ý nghĩa.
 
 **Q50. Hệ thống xử lý "bias phổ biến" (popularity bias) thế nào?**
-Hybrid có CBF kéo về sản phẩm theo thuộc tính, MMR giảm lặp; bằng điểm thì ưu tiên theo phổ biến chỉ để **phá hoà**. Coverage 16–19% so với 0,4% của danh sách phổ biến. Thừa nhận: ALS vẫn nghiêng về sản phẩm có nhiều tương tác.
+Hybrid có CBF kéo về sản phẩm theo thuộc tính, MMR giảm lặp; bằng điểm thì ưu tiên theo phổ biến chỉ để **phá hoà**. Coverage 12–21% so với 0,4% của danh sách phổ biến. Thừa nhận: ALS vẫn nghiêng về sản phẩm có nhiều tương tác.
 
 **Q51. Upsell: vì sao "không kém ở thông số nào"?**
 Trước 11/11, 16–21% gợi ý nâng cấp lại kém hơn ở một thông số. "Nâng cấp" mà giảm RAM hay camera là sai nghĩa. Nay thông số cả hai cùng ghi không được kém, và phải tốt hơn ít nhất một thông số hoặc cùng hãng (đời mới / bản cao hơn).
@@ -476,7 +503,7 @@ Xoá dữ liệu mô phỏng (`seed_interactions --reset`) rồi train lại; đ
 ### C7. Câu hỏi "khó chịu" và cách trả lời trung thực
 
 **Q95. Hệ thống có thật sự "thông minh" hơn đơn giản sắp theo bán chạy không?**
-Với khuyến nghị cá nhân: có, Hybrid hơn danh sách phổ biến +0,0651 NDCG (có ý nghĩa), cả trên dữ liệu mô phỏng lẫn Amazon (0,0280 so với 0,0118). Với mua kèm trên dữ liệu mô phỏng: **chưa chứng minh** (đơn sinh ngẫu nhiên), trên Amazon thì có.
+Với khuyến nghị cá nhân: có, Hybrid hơn danh sách phổ biến +0,0371 NDCG (có ý nghĩa; 0,0627 so với 0,0256), cả trên dữ liệu mô phỏng lẫn Amazon (0,0280 so với 0,0118). Với mua kèm trên dữ liệu mô phỏng: **chưa chứng minh** (đơn sinh ngẫu nhiên), trên Amazon thì có.
 
 **Q96. Đóng góp của em so với dùng thư viện có sẵn là gì?**
 Tự cài ALS phản hồi ngầm định + fold-in; thiết kế điểm tương tác; Hybrid + MMR; bảng hỏi sở thích cho cold-start; luật tương thích phụ kiện (compat); quy trình đánh giá offline có validation, bootstrap, chạy lại trên dữ liệu thật; RAG đo được 3 cách tìm; chatbot có chốt chặn an toàn và bộ đánh giá tự động.
@@ -494,7 +521,7 @@ Dữ liệu chỉ vài nghìn khách và hàng chục nghìn hành vi; mô hình
 Có tính **khoảng tin cậy trên hiệu số** (không chỉ so điểm trung bình), kiểm tra chéo trên hai nguồn dữ liệu (mô phỏng + Amazon), ví dụ tính tay trong unit test, và bảng hỏi sở thích đo bằng tiêu chí rõ (đúng hãng, tầm giá, nhu cầu).
 
 **Q101. Vì sao Hybrid + MMR trong cấu hình đang chạy lại có NDCG thấp hơn Hybrid không MMR, vậy sao còn dùng MMR?**
-Khách thật nhìn danh sách: 5 chiếc iPhone cùng dòng thì ít giá trị hơn. MMR đánh đổi: NDCG −0,0060 (khoảng 7%) đổi lấy Diversity +0,118 (0,43 → 0,55). Quy tắc chọn λ giữ ≥ 95% NDCG nên mất mát có kiểm soát. Trên Amazon MMR λ = 0,9 làm Diversity +0,058 mà NDCG không giảm có ý nghĩa.
+Khách thật nhìn danh sách: 5 chiếc iPhone cùng dòng thì ít giá trị hơn. MMR đánh đổi: ở λ = 0,9 NDCG −0,0010 (chưa đủ chắc chắn) đổi lấy Diversity +0,048 (0,424 → 0,472); ở cấu hình đang chạy (α = 0,6, λ = 0,7) NDCG 0,0623 so với 0,0668 khi không xếp lại (−0,0045) đổi lấy Diversity 0,279 → 0,471. Quy tắc chọn λ giữ ≥ 95% NDCG nên mất mát có kiểm soát. Trên Amazon MMR λ = 0,9 làm Diversity +0,058 mà NDCG không giảm có ý nghĩa.
 
 **Q102. Kết quả có phụ thuộc hạt giống ngẫu nhiên không?**
 Hạt giống cố định cho khả năng lặp lại. Bootstrap KTC đã phản ánh độ dao động theo mẫu khách. Chưa lặp nhiều hạt giống cho khâu khởi tạo ALS; nếu cần có thể chạy nhiều seed rồi lấy trung bình.
@@ -508,11 +535,11 @@ Hạt giống cố định cho khả năng lặp lại. Bootstrap KTC đã phả
 
 | Hằng số | Giá trị | Chọn thế nào |
 |---|---|---|
-| α (Hybrid) | 0,6 chạy / 0,4 validation 25–28/11 | Validation, NDCG@10 |
-| ALS factors, λ, a | 16 / 1 / 5 chạy; 32 / 0,1 / 5 validation | Validation (18 bộ) |
-| Nửa đời | 90 ngày | Validation (không giảm / 30 / 90) |
-| MMR λ | 0,7 chạy / 0,8 validation | Validation, Diversity cao nhất trong ≥ 95% NDCG |
-| Ngưỡng k | 2 chạy / 1 validation | Validation (cắt lịch sử khách) |
+| α (Hybrid) | 0,6 chạy / 0,4 (validation 25–28/11) / 0,3 (validation 29/11); vùng 0,3–0,6 phẳng | Validation, NDCG@10 |
+| ALS factors, λ, a | 16 / 1 / 5 chạy; 16 / 0,1 / 5 validation 29/11 | Validation (18 bộ) |
+| Nửa đời | 90 ngày chạy; 30 ngày validation 29/11 | Validation (không giảm / 30 / 90) |
+| MMR λ | 0,7 chạy / 0,9 validation 29/11 | Validation, Diversity cao nhất trong ≥ 95% NDCG |
+| Ngưỡng k | 2 chạy / 12 validation 29/11 (không ổn định: 2, 1, 12 tuỳ dữ liệu) | Validation (cắt lịch sử khách) |
 | Trọng số hành vi w_t | 1, 2, 3, 4, 5 | **Thiết kế, không tuning** |
 | Cross-sell: 0,5 / 0,4 / 0,6–0,4 | | **Heuristic, chưa tuning** (Q1, Q2) |
 | Upsell δ | 30% | **Thiết kế, không tuning** |
