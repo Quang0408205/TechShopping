@@ -44,6 +44,39 @@ class Preferences:
     custom_requirements: str = ""
 
 
+@dataclass(frozen=True)
+class SimilarWeights:
+    price: float = 0.25
+    specs: float = 0.65
+    brand: float = 0.10
+
+    def __post_init__(self):
+        values = (self.price, self.specs, self.brand)
+        if any(not np.isfinite(value) or value < 0 for value in values) or not np.isclose(sum(values), 1.0):
+            raise ValueError("Similar weights must be non-negative and sum to 1.")
+
+
+@dataclass(frozen=True)
+class CrossSellScoring:
+    co_purchase_base: float = 0.45
+    co_buyer_base: float = 0.25
+    confidence_weight: float = 0.25
+    lift_weight: float = 0.10
+    lift_scale: float = 5.0
+    declared_relation_weight: float = 1.0
+    personal_weight: float = 0.40
+
+    def __post_init__(self):
+        weights = (self.co_purchase_base, self.co_buyer_base, self.confidence_weight,
+                   self.lift_weight, self.declared_relation_weight, self.personal_weight)
+        if any(not np.isfinite(value) or value < 0 for value in weights):
+            raise ValueError("Cross-sell weights must be finite and non-negative.")
+        if not np.isfinite(self.lift_scale) or self.lift_scale <= 1:
+            raise ValueError("Cross-sell lift scale must be greater than 1.")
+        if self.personal_weight > 1:
+            raise ValueError("Cross-sell personal weight must be at most 1.")
+
+
 @dataclass
 class Recommendation:
     product_id: int
@@ -1225,7 +1258,8 @@ class Recommender:
 
     # ---------- sản phẩm tương tự (CBF giữa 2 sản phẩm) ----------
 
-    def similar(self, product_id: int, n: int = 4) -> list[Recommendation]:
+    def similar(self, product_id: int, n: int = 4,
+                weights: SimilarWeights = SimilarWeights()) -> list[Recommendation]:
         m = self.model
         if product_id not in m.index:
             return []
@@ -1233,12 +1267,13 @@ class Recommender:
         same_category = m.items["category_id"].to_numpy() == m.items["category_id"].iloc[i]
         candidates = np.flatnonzero(m.valid & same_category)
         candidates = self._same_accessory_kind(i, candidates[candidates != i])
-        score = self._similar_scores(i, candidates)
+        score = self._similar_scores(i, candidates, weights)
         order = self._rank(candidates, score)[:n]
         return [Recommendation(m.items.index[candidates[p]], score[p],
                                self._reason_similar(candidates[p], i)) for p in order]
 
-    def _similar_scores(self, anchor: int, candidates: np.ndarray) -> np.ndarray:
+    def _similar_scores(self, anchor: int, candidates: np.ndarray,
+                        weights: SimilarWeights = SimilarWeights()) -> np.ndarray:
         """Pairwise similarity without the constant same-category one-hot dominating the score."""
         items = self.model.items
         price = items["price_norm"].to_numpy(float)
@@ -1285,11 +1320,14 @@ class Recommender:
         spec_similarity = np.divide(
             spec_total, spec_count, out=np.full(len(candidates), 0.5), where=spec_count > 0
         )
-        return 0.25 * price_similarity + 0.65 * spec_similarity + 0.10 * brand_similarity
+        return (weights.price * price_similarity
+                + weights.specs * spec_similarity
+                + weights.brand * brand_similarity)
 
     # ---------- Upselling (3.5.6 a) ----------
 
-    def upsell(self, product_id: int, user_id: int | None = None, n: int = 4) -> list[Recommendation]:
+    def upsell(self, product_id: int, user_id: int | None = None, n: int = 4,
+               max_price_delta: float | None = None) -> list[Recommendation]:
         """
         Bản cao hơn phải có thông số chứng minh được cải thiện; giá và hãng không phải căn cứ nâng cấp.
         Laptop cần CPU/GPU có thể so sánh được. Khi thiếu hoặc không so sánh được dữ liệu, không gợi ý.
@@ -1300,8 +1338,11 @@ class Recommender:
         i = m.index[product_id]
         items = m.items
         price = items["price"].to_numpy(float)
+        price_delta = config.UPSELL_DELTA if max_price_delta is None else max_price_delta
+        if not np.isfinite(price_delta) or price_delta < 0:
+            raise ValueError("Upsell max price delta must be finite and non-negative.")
         same_category = items["category_id"].to_numpy() == items["category_id"].iloc[i]
-        in_range = (price > price[i]) & (price <= price[i] * (1 + config.UPSELL_DELTA))
+        in_range = (price > price[i]) & (price <= price[i] * (1 + price_delta))
         mask = m.valid & same_category & in_range
         mask[i] = False
 
@@ -1345,7 +1386,8 @@ class Recommender:
 
     # ---------- Cross-selling (3.5.6 b) ----------
 
-    def cross_sell(self, product_id: int, user_id: int | None = None, n: int = 4) -> list[Recommendation]:
+    def cross_sell(self, product_id: int, user_id: int | None = None, n: int = 4,
+                   scoring: CrossSellScoring = CrossSellScoring()) -> list[Recommendation]:
         """Blend compatible declared relations and behavior, discounting weaker cross-buyer evidence."""
         m = self.model
         if product_id not in m.index:
@@ -1354,10 +1396,13 @@ class Recommender:
         rel = m.relations
         declared = rel[(rel["product_id"] == product_id) & rel["relation_type"].isin(data.CROSS_SELL_RELATIONS)]
         for row in declared.itertuples():
-            relevance[int(row.related_product_id)] = (float(row.strength), ACCESSORY_REASON)
+            relevance[int(row.related_product_id)] = (
+                float(row.strength) * scoring.declared_relation_weight, ACCESSORY_REASON
+            )
         for j, confidence, lift in m.co_purchase.get(product_id, []):
-            lift_score = np.clip(np.log1p(max(lift, 1.0)) / np.log(5), 0, 1)
-            score = 0.45 + 0.25 * confidence + 0.10 * lift_score
+            lift_score = np.clip(np.log1p(max(lift, 1.0)) / np.log(scoring.lift_scale), 0, 1)
+            score = (scoring.co_purchase_base + scoring.confidence_weight * confidence
+                     + scoring.lift_weight * lift_score)
             if score > relevance.get(j, (0, ""))[0]:
                 relevance[j] = (score, "Thường được mua cùng sản phẩm này")
         anchor_row = m.index[product_id]
@@ -1368,9 +1413,10 @@ class Recommender:
             if (anchor_is_accessory and j in m.index
                     and m.items["category"].iloc[m.index[j]] != ACCESSORY_CATEGORY):
                 continue
-            lift_score = np.clip(np.log1p(max(lift, 1.0)) / np.log(5), 0, 1)
+            lift_score = np.clip(np.log1p(max(lift, 1.0)) / np.log(scoring.lift_scale), 0, 1)
             # "Khách mua A cũng mua B" là bằng chứng yếu hơn việc xuất hiện trong cùng một đơn.
-            score = 0.25 + 0.25 * confidence + 0.10 * lift_score
+            score = (scoring.co_buyer_base + scoring.confidence_weight * confidence
+                     + scoring.lift_weight * lift_score)
             if score > relevance.get(j, (0, ""))[0]:
                 relevance[j] = (score, "Khách mua sản phẩm này cũng mua")
 
@@ -1381,7 +1427,8 @@ class Recommender:
         candidates = np.array([p[0] for p in pairs])
         related = np.array([p[1] for p in pairs])
         personal = self._personal_or_similar(user_id, None, candidates)
-        score = related if personal is None else 0.6 * related + 0.4 * personal
+        score = (related if personal is None else
+                 (1 - scoring.personal_weight) * related + scoring.personal_weight * personal)
         order = self._rank(candidates, score)[:n]
         return [Recommendation(m.items.index[candidates[p]], score[p], pairs[p][2]) for p in order]
 
