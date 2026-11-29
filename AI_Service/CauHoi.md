@@ -50,13 +50,9 @@ riêng Amazon là số 09/11/2026. Khi trả lời hãy luôn nói rõ **ngày �
 Mua kèm trên Amazon (6.447 cặp): cách đang dùng (cùng đơn + khách mua A cũng mua B) HitRate@4 **2,16%**, chỉ cùng đơn 1,04%,
 chỉ cùng khách 1,69%, bán chạy nhất 1,55% (hơn bán chạy có ý nghĩa: +0,60 điểm %, KTC 0,17 → 1,02).
 
-### A3. Bảng hỏi sở thích khách mới (đo 28/11, 1.078 tổ hợp hãng × tầm giá × nhu cầu, top 8)
+### A3. Bảng hỏi sở thích khách mới
 
-| Tiêu chí | Cũ | Mới |
-|---|---|---|
-| Đúng hãng đã chọn | 0,657 | **1,000** |
-| Đúng tầm giá | 0,851 | **0,998** |
-| Đúng nhu cầu | 0,843 | 0,839 |
+Công thức hiện tại (29/11, bản của Yle: tiêu chí nhận diện từ mô tả tự do là bộ lọc bắt buộc, xếp theo số tiêu chí khớp) **chưa được đo lại bằng số liệu**. Bảng đo 28/11 (đúng hãng 0,657 → 1,000; đúng tầm giá 0,851 → 0,998) thuộc công thức cũ nên không dùng nữa. Hiện chất lượng được bảo đảm bằng unit test (`test_engine.py`, `test_requirement_preview.py`, `test_preferences_body.py`).
 
 ### A4. RAG (40 câu, kho 4.317 chunk = 15 chính sách + 4.302 sản phẩm, đo 27/11)
 
@@ -77,8 +73,8 @@ dữ liệu mẫu** (đơn không còn thuộc tài khoản kiểm thử), chatb
 
 ### A6. Kiểm thử
 
-- AI Service: **86 test pytest** đạt (không cần database).
-- Backend: **903 / 903 JUnit** đạt (133 lớp).
+- AI Service: **110 test pytest** đạt (không cần database).
+- Backend: **922 / 922 JUnit** đạt (135 lớp).
 - Dữ liệu: 2.491 người dùng, ~4.491 sản phẩm, 16.644 / 2.508 / 5.831 hành vi huấn luyện / validation / kiểm thử. Huấn luyện ~7 giây.
 
 ---
@@ -326,17 +322,16 @@ SVD coi ô trống là 0 hoặc cần điền; ALS phản hồi ngầm định c
 Khách hiếm khi chấm sao; hành vi (xem, bấm, thêm giỏ, mua) có nhiều và tự nhiên. Đổi lại phải xử lý "không tương tác ≠ không thích", việc ALS ngầm định làm.
 
 **Q40. Cold-start xử lý thế nào ở ba tình huống (khách mới, sản phẩm mới, hệ thống mới)?**
-- Khách mới chưa có hành vi: **bảng hỏi sở thích** (danh mục > hãng > tầm giá > nhu cầu).
+- Khách mới chưa có hành vi: **bảng hỏi sở thích** (danh mục, hãng, tầm giá, nhu cầu và mô tả tự do; mục tiêu nhận diện được là bộ lọc bắt buộc).
 - Khách có 1 lượt: chỉ CBF (hoặc Hybrid nếu k nhỏ; cấu hình đang chạy k = 2).
 - Sản phẩm mới: chỉ có điểm CBF (chưa có vector ALS).
 - Hệ thống mới chưa có hành vi nào: danh sách phổ biến / theo đánh giá, quan hệ phụ kiện theo quy tắc cho mua kèm.
 
-**Q41. Vì sao bảng hỏi sở thích ưu tiên danh mục > hãng > tầm giá > nhu cầu?**
-Bản cũ lấy trung bình bốn câu bằng nhau nên khách chọn Apple + "phổ thông" nhận điện thoại phím bấm. Nay hãng là **bộ lọc cứng**, tầm giá nặng gấp đôi nhu cầu:
-`Score = (1 + 2·khớp_giá + khớp_nhu_cầu) / (1 + 2·[có hỏi giá] + [có hỏi nhu cầu])`. Đo: đúng hãng 0,657 → 1,000, đúng tầm giá 0,851 → 0,998.
+**Q41. Bảng hỏi sở thích xếp hạng thế nào, vì sao?**
+Phần mô tả tự do (tối đa 500 ký tự) được phân tích cục bộ, không gọi LLM; hãng, danh mục, nhu cầu, ngân sách, RAM, bộ nhớ, màn hình, camera, hệ điều hành, CPU, GPU nhận diện được là **bộ lọc bắt buộc**, phần chưa hiểu thì chặn lưu để khách sửa (không tự bỏ điều kiện). Các ô chọn (hãng, tầm giá, nhu cầu) là sở thích để xếp hạng: sản phẩm khớp **nhiều tiêu chí hơn** xếp trước; bằng số tiêu chí thì theo `Score_Q = (1 + số tiêu chí khớp) / (1 + |Q_i|)`. Nếu khách chỉ chọn Cao cấp thì giá cao xếp trước, chỉ chọn Phổ thông thì giá thấp xếp trước. MMR (λ = 0,7) chỉ phân xử khi mọi thứ bằng nhau. Lý do hiển thị nêu rõ tiêu chí khớp, ví dụ "Khớp 4/4 tiêu chí".
 
-**Q42. Trọng số 2 cho giá và 1 cho nhu cầu có tuning không?**
-Không, là quy tắc ưu tiên thiết kế (giá là ràng buộc cứng của khách hơn nhu cầu). Chứng minh bằng đo trên 1.078 tổ hợp. Đổi giá: nhu cầu gần như không giảm (0,843 → 0,839).
+**Q42. Các trọng số trong bảng hỏi có tuning không?**
+Không có trọng số nào được tuning: mọi tiêu chí được tính ngang nhau trong `Score_Q`, việc xếp theo số tiêu chí và hướng giá là quy tắc thiết kế. Công thức hiện tại chưa đo bằng số liệu, chỉ có unit test; đây là hạn chế cần nói thẳng nếu hội đồng hỏi.
 
 **Q43. Vì sao không dùng danh sách "phổ biến" cho khách mới?**
 Phổ biến = hành vi của toàn bộ khách, ai cũng như ai. GVHD góp ý hỏi khách trực tiếp (preference elicitation). Danh sách phổ biến chỉ còn là dự phòng ở API (`basis = POPULAR`).
@@ -489,7 +484,7 @@ Mặc định **không**: khuyến nghị, embedding và LLM (Ollama) đều ch�
 Đã có PostgreSQL; pgvector cho vector + SQL + lọc metadata JSONB trong **một** hệ thống, 4.317 vector không cần dịch vụ riêng, giảm chi phí vận hành. Khi lên hàng triệu vector mới cần cân nhắc lại.
 
 **Q91. Có test không, bao nhiêu?**
-AI Service: 86 test pytest (không cần database, dữ liệu dựng tay), kiểm công thức bằng **ví dụ tính tay** (cosine, Hybrid, MMR, NDCG, nghiệm đóng ALS...). Backend: 903 test JUnit đạt. Lần chạy 27/11 ban đầu ra 403 lỗi do database kiểm thử thiếu bảng `user_preferences` (lỗi môi trường, đã chạy migration thì đạt hết).
+AI Service: 110 test pytest (không cần database, dữ liệu dựng tay), kiểm công thức bằng **ví dụ tính tay** (cosine, Hybrid, MMR, NDCG, nghiệm đóng ALS...). Backend: 922 test JUnit đạt. Hai lần đầu ra lỗi do database kiểm thử thiếu bảng `user_preferences` (27/11) và cột `custom_requirements` (29/11): lỗi môi trường, chạy migration thì đạt hết.
 
 **Q92. Test đã bắt được lỗi thật nào chưa?**
 Có: khách có 1–4 lượt tương tác (chỉ dùng CBF) làm `/recommend` lỗi 500, nên khách mới luôn nhận danh sách dự phòng. Test phát hiện và sửa trong `engine.py`.
@@ -518,7 +513,7 @@ Dữ liệu hành vi **mô phỏng** nên kết luận tuyệt đối chưa ch�
 Dữ liệu chỉ vài nghìn khách và hàng chục nghìn hành vi; mô hình sâu dễ overfit, khó giải thích và khó đánh giá công bằng. ALS + CBF phù hợp quy mô, huấn luyện 7 giây, có lý do đề xuất. Là hướng mở rộng khi có dữ liệu lớn.
 
 **Q100. Làm sao chứng minh khuyến nghị tốt hơn mà không chỉ nhìn số?**
-Có tính **khoảng tin cậy trên hiệu số** (không chỉ so điểm trung bình), kiểm tra chéo trên hai nguồn dữ liệu (mô phỏng + Amazon), ví dụ tính tay trong unit test, và bảng hỏi sở thích đo bằng tiêu chí rõ (đúng hãng, tầm giá, nhu cầu).
+Có tính **khoảng tin cậy trên hiệu số** (không chỉ so điểm trung bình), kiểm tra chéo trên hai nguồn dữ liệu (mô phỏng + Amazon), ví dụ tính tay trong unit test, và bảng hỏi sở thích có unit test cho từng tiêu chí (bản 29/11 chưa đo lại bằng số liệu).
 
 **Q101. Vì sao Hybrid + MMR trong cấu hình đang chạy lại có NDCG thấp hơn Hybrid không MMR, vậy sao còn dùng MMR?**
 Khách thật nhìn danh sách: 5 chiếc iPhone cùng dòng thì ít giá trị hơn. MMR đánh đổi: ở λ = 0,9 NDCG −0,0010 (chưa đủ chắc chắn) đổi lấy Diversity +0,048 (0,424 → 0,472); ở cấu hình đang chạy (α = 0,6, λ = 0,7) NDCG 0,0623 so với 0,0668 khi không xếp lại (−0,0045) đổi lấy Diversity 0,279 → 0,471. Quy tắc chọn λ giữ ≥ 95% NDCG nên mất mát có kiểm soát. Trên Amazon MMR λ = 0,9 làm Diversity +0,058 mà NDCG không giảm có ý nghĩa.
@@ -547,5 +542,5 @@ Hạt giống cố định cho khả năng lặp lại. Bootstrap KTC đã phả
 | Ngưỡng cosine RAG | 0,8 / 0,78 | Chọn tay qua thử nghiệm |
 | RAG_POLICY_K | 5 | Đo Hit@K |
 | Hằng số RRF | 60 | Bài gốc Cormack 2009; chỉ tuning w từ khoá |
-| Trọng số bảng hỏi (giá 2, nhu cầu 1) | | Thiết kế ưu tiên, đo kết quả |
+| Số tiêu chí khớp, rồi `Score_Q` (mọi tiêu chí ngang nhau) | | Thiết kế, chưa đo bằng số liệu |
 | Giới hạn tốc độ chat | 60 / 20 mỗi giờ | Thiết kế |
