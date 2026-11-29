@@ -60,8 +60,8 @@ mục 9; file gốc ở `evals/results/`.
 | Nâng cấp | Sản phẩm có gợi ý / mức đắt hơn | 98% / +10% | `recommender_latest.md` |
 | RAG (40 câu, kho đã dựng lại) | Hit@1 / Hit@3 / MRR của `vector` (đang dùng) | **0,850 / 0,925 / 0,899**; keyword 0,700 / 0,825 / 0,765 | `retrieval_latest.md` |
 | Chatbot (30 câu, Qwen3 8B + giám khảo) | Đạt | **28/30 (93%)**, 27,1 giây / câu, 2,0 lần gọi LLM / câu, chi phí 0đ (trước khi dựng lại kho: 27/30, 30,7 giây) | `latest.md` = `20261127-0205.json` |
-| Test | pytest AI Service | **86 đạt** | |
-| | JUnit Backend | **903 đạt** (133 lớp; database kiểm thử phải chạy migration `user_preferences.sql`, mục 9.3) | |
+| Test | pytest AI Service | **110 đạt** | |
+| | JUnit Backend | **922 đạt** (135 lớp; database kiểm thử phải chạy migration `user_preferences.sql` và `preference_custom_requirements.sql`, mục 9.3) | |
 
 Lưu ý khi trích dẫn:
 - Các con số khuyến nghị trên dữ liệu mô phỏng chỉ có ý nghĩa **so sánh tương đối** giữa các mô hình (mục 9.1).
@@ -348,18 +348,7 @@ danh sách khi chưa có cả hai. Khách chưa đăng nhập cũng trả lời 
 
 Từ lượt xem / thích / thêm giỏ / mua đầu tiên, gợi ý chuyển sang theo **hành vi thật** của khách (CBF, rồi Hybrid từ
 k = 2 lượt) như bảng trên. API trả thêm `basis`: `BEHAVIOR` / `PREFERENCES` / `POPULAR` để giao diện đổi tiêu đề.
-Đánh giá offline (mục 9.1) không đổi: khách mô phỏng không có câu trả lời bảng hỏi. Bảng hỏi được đo riêng (28/11/2026,
-database thật, 1.078 tổ hợp hãng × tầm giá × nhu cầu trên mọi danh mục, top 8, chỉ tính sản phẩm đang bán; công thức cũ =
-commit trước đó; cùng một tập tổ hợp cho hai công thức):
-
-| Tiêu chí (tỉ lệ so với số sản phẩm tối đa có thể) | Cũ | Mới |
-|---|---|---|
-| Đúng hãng đã chọn | 0,657 | **1,000** |
-| Đúng tầm giá (không chọn hãng) | 0,851 | **0,998** |
-| Đúng nhu cầu (trong nhóm hãng đã chọn) | 0,843 | 0,839 |
-
-Nhu cầu gần như không đổi (giảm 0,004): tầm giá được ưu tiên trên nhu cầu nên khi khách chọn cả hai, sản phẩm khớp giá
-nhưng không khớp nhu cầu có thể đứng trên sản phẩm khớp nhu cầu nhưng lệch giá. Hãng và tầm giá nay gần như tuyệt đối.
+Đánh giá offline (mục 9.1) không đổi: khách mô phỏng không có câu trả lời bảng hỏi. Công thức bảng hỏi hiện tại (29/11/2026, theo bản của Yle) **chưa được đo lại bằng số liệu**; chất lượng của nó được bảo đảm bằng unit test (`tests/test_engine.py`, `test_requirement_preview.py`, `test_preferences_body.py`). Bảng đo 28/11 (đúng hãng 1,000; đúng tầm giá 0,998) thuộc công thức cũ, đã bỏ vì không còn áp dụng.
 
 ### 4.5. Tương tự, Upsell, Cross-sell
 
@@ -997,7 +986,7 @@ Kết quả (chạy lần đầu 08/11/2026, chạy lại 09/11/2026 14:18: số
 
 ### 9.2. Unit test các công thức khuyến nghị (`tests/`)
 
-86 test pytest, không cần database (dữ liệu nhỏ dựng tay trong `tests/conftest.py`):
+110 test pytest, không cần database (dữ liệu nhỏ dựng tay trong `tests/conftest.py`):
 
 - `test_features.py`: r(u,i) = Σ w·ln(1 + n) đúng trọng số từng hành vi (thêm giỏ + bấm = 4,159), giảm còn một nửa
   sau một nửa đời, Min-Max, vector đặc trưng (giá và phân khúc giá trong từng danh mục, RAM / bộ nhớ đọc từ phiên bản);
@@ -1054,6 +1043,7 @@ luôn nhận danh sách dự phòng thay vì gợi ý theo sở thích. Lỗi đ
   chưa có bảng `user_preferences` (Hibernate báo `Schema validation: missing table [user_preferences]` nên không khởi
   động được Spring context). Chạy migration `database/migrations/user_preferences.sql` cho `techshopping_test` rồi chạy
   lại thì đạt hết. Lỗi nằm ở database kiểm thử, không phải ở code.
+- **Chạy lại 29/11/2026 (sau khi gộp cold-start mới của Yle): 922 / 922 đạt** (0 lỗi). Lần đầu lỗi vì database `techshopping_test` chưa có cột `user_preferences.custom_requirements`; chạy migration `database/migrations/preference_custom_requirements.sql` cho `techshopping` và `techshopping_test` rồi chạy lại thì đạt hết.
 - Test tích hợp cần database `techshopping_test`. Nếu máy có Postgres khác chiếm `localhost:5432`, chạy:
   ```bash
   SPRING_DATASOURCE_URL=jdbc:postgresql://<IP-máy>:5432/techshopping_test SPRING_DATA_REDIS_HOST=<IP-máy> ./mvnw test
