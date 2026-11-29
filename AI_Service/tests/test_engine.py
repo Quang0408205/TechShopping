@@ -120,6 +120,26 @@ def test_cross_sell_uses_co_buyer_rules_with_their_reason():
     )
 
 
+def test_cross_sell_accepts_scoring_variants_without_changing_the_default():
+    model = hand_model()
+    model.co_buyers = {1: [(2, 0.75, 2.5)]}
+    model.relations = pd.DataFrame(columns=["product_id", "related_product_id", "relation_type", "strength"])
+    rec = engine.Recommender(load_interactions=lambda user_id=None: interactions_frame([]))
+    rec._model = model
+
+    custom = engine.CrossSellScoring(
+        co_buyer_base=0.1, confidence_weight=0.5, lift_weight=0.2, lift_scale=3
+    )
+    suggested = rec.cross_sell(1, None, 4, scoring=custom)
+
+    assert suggested[0].score == pytest.approx(
+        0.1 + 0.5 * 0.75 + 0.2
+    )
+    assert rec.cross_sell(1, None, 4)[0].score == pytest.approx(
+        0.25 + 0.25 * 0.75 + 0.1 * np.log1p(2.5) / np.log(5)
+    )
+
+
 def test_cross_sell_prefers_same_order_evidence_over_co_buyers():
     model = hand_model()
     model.co_purchase = {1: [(2, 0.75, 2.5)]}
@@ -454,6 +474,13 @@ def test_upsell_same_category_at_most_30_percent_dearer_with_better_specs(toy_re
     assert recs[0].reason.startswith("Nâng cấp RAM 12GB, bộ nhớ 256GB")
 
 
+def test_upsell_price_ceiling_is_configurable_for_offline_tuning(toy_recommender):
+    assert toy_recommender.upsell(2, max_price_delta=0.10) == []
+    assert [item.product_id for item in toy_recommender.upsell(2, max_price_delta=0.20)] == [3]
+    with pytest.raises(ValueError, match="non-negative"):
+        toy_recommender.upsell(2, max_price_delta=-0.1)
+
+
 def test_upsell_requires_an_improvement_and_never_downgrades_a_spec(toy_recommender):
     # iPhone 17 cùng hãng nhưng thông số bằng nhau không phải nâng cấp; Galaxy A56 có RAM thấp hơn.
     items = toy_recommender.model.items
@@ -577,6 +604,21 @@ def test_similar_ranks_shared_specs_over_brand_and_price(toy_recommender):
     assert recs[0].score > recs[1].score
     assert recs[0].score < 0.99
     assert recs[0].reason.startswith("Thông số tương đồng: RAM, bộ nhớ")
+
+
+def test_similar_weights_are_configurable_and_validated(toy_recommender):
+    items = toy_recommender.model.items
+    items.loc[5, ["ram_gb_raw", "storage_gb_raw"]] = [16, 512]
+    items.loc[6, ["ram_gb_raw", "storage_gb_raw"]] = [32, 1024]
+    items.loc[7, ["ram_gb_raw", "storage_gb_raw"]] = [16, 512]
+
+    specs_only = toy_recommender.similar(5, n=2, weights=engine.SimilarWeights(0, 1, 0))
+    price_only = toy_recommender.similar(5, n=2, weights=engine.SimilarWeights(1, 0, 0))
+
+    assert specs_only[0].product_id == 7
+    assert [item.score for item in specs_only] != [item.score for item in price_only]
+    with pytest.raises(ValueError, match="sum to 1"):
+        engine.SimilarWeights(0.5, 0.5, 0.5)
 
 
 def test_similar_laptops_uses_cpu_and_gpu_to_discriminate_close_candidates(toy_recommender):
