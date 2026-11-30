@@ -1,4 +1,4 @@
-# Đánh giá offline hệ thống khuyến nghị (2026-11-29 18:26:23)
+# Đánh giá offline hệ thống khuyến nghị (2026-11-30 21:02:48)
 
 - Chia theo thời gian từng người dùng: 70% hành vi đầu để huấn luyện, 10% tiếp theo để tinh chỉnh (validation), 20% cuối để kiểm thử (16692 / 2523 / 5837 lượt).
 - Tham số chọn trên validation (343 người dùng): ALS 16 chiều, λ = 0.1, a = 5.0; α = 0.3; nửa đời giảm trọng số 30 ngày; MMR λ = 0.9; ngưỡng cold-start k = 12.
@@ -9,7 +9,7 @@
 | Mô hình | Precision@10 | Recall@10 | NDCG@10 (KTC 95%) | HitRate@10 | Coverage | Diversity |
 |---|---|---|---|---|---|---|
 | Phổ biến (baseline) | 0.0061 | 0.0329 | 0.0256 (0.0149–0.0371) | 0.0596 | 0.0042 | 0.7319 |
-| Item-kNN (baseline) | 0.0177 | 0.0613 | 0.0425 (0.0321–0.0531) | 0.1378 | 0.2527 | 0.6356 |
+| Item-kNN (baseline) | 0.0177 | 0.0613 | 0.0425 (0.0321–0.0531) | 0.1378 | 0.2527 | 0.6355 |
 | CBF (α=1) | 0.0216 | 0.0805 | 0.0553 (0.0428–0.0670) | 0.1695 | 0.2448 | 0.1659 |
 | CF/ALS (α=0) | 0.0231 | 0.0826 | 0.0542 (0.0421–0.0661) | 0.1639 | 0.0953 | 0.5319 |
 | Hybrid α=0.3 | 0.0266 | 0.0971 | 0.0627 (0.0496–0.0761) | 0.1899 | 0.1204 | 0.4237 |

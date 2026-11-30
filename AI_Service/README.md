@@ -59,16 +59,17 @@ mục 9; file gốc ở `evals/results/`.
 | Mua kèm (dữ liệu mô phỏng) | HitRate@4 | 1,51% so với bán chạy nhất 6,03% (chênh −4,52 điểm %, KTC −8,54 đến −1,01, **thấp hơn có ý nghĩa**; đơn mẫu sinh ngẫu nhiên); 42% sản phẩm có danh sách mua kèm | `recommender_latest.md` |
 | Nâng cấp | Sản phẩm có gợi ý / mức đắt hơn | 7% / +16% | `recommender_latest.md` |
 | RAG (40 câu, kho đã dựng lại) | Hit@1 / Hit@3 / MRR của `vector` (đang dùng) | **0,850 / 0,925 / 0,899**; keyword 0,700 / 0,825 / 0,765 | `retrieval_latest.md` |
-| Chatbot (30 câu, Qwen3 8B + giám khảo) | Đạt | **28/30 (93%)**, 27,1 giây / câu, 2,0 lần gọi LLM / câu, chi phí 0đ (trước khi dựng lại kho: 27/30, 30,7 giây) | `latest.md` = `20261127-0205.json` |
-| Test | pytest AI Service | **113 đạt** | |
+| Chatbot (30 câu, Qwen3 8B + giám khảo) | Đạt | **30/30 (100%)**, 25,8 giây / câu, 2,1 lần gọi LLM / câu, chi phí 0đ (đo 30/11/2026 sau khi cập nhật 3 câu hỏi cho khớp dữ liệu hiện tại) | `latest.md` = `20261130-2148.json` |
+| Test | pytest AI Service | **115 đạt** | |
 | | JUnit Backend | **922 đạt** (135 lớp; database kiểm thử phải chạy migration `user_preferences.sql` và `preference_custom_requirements.sql`, mục 9.3) | |
 
 Lưu ý khi trích dẫn:
 - Các con số khuyến nghị trên dữ liệu mô phỏng chỉ có ý nghĩa **so sánh tương đối** giữa các mô hình (mục 9.1).
 - Bộ lọc ốp lưng / kính theo đời máy chỉ bật khi hiển thị, không bật trong đánh giá offline (mục 4.4, 11).
-- Chatbot 28/30: 2 câu trượt (`acc-order-code`, `act-cancel`) do **dữ liệu**: database dựng lại không còn đơn DH00003119 và
-  DH00000221 thuộc tài khoản kiểm thử, nên chatbot trả "không tồn tại hoặc không thuộc tài khoản của bạn" (đúng hành vi,
-  sai kỳ vọng của câu hỏi). Mục 9.4 có chi tiết.
+- Chatbot 30/30 (30/11/2026): trước đó 3 câu (`acc-order-code`, `act-cancel`, `rec-upgrade`) trượt vì **dữ liệu kiểm thử cũ**,
+  không phải lỗi chatbot: database dựng lại không còn đơn DH00003119 và DH00000221 của tài khoản kiểm thử, và iPhone 17e không
+  còn gợi ý nâng cấp theo luật nâng cấp mới (chỉ 7% sản phẩm có gợi ý). Ba câu được cập nhật sang đơn DH00001271 (49.880.000đ),
+  đơn DH00000159 (đang chờ) và iPhone 16; điều kiện kiểm tra giữ nguyên. Mục 9.4 có chi tiết.
 - Amazon vẫn là số 09/11 (không chạy lại: cần tải 4 GB dữ liệu và ~65 phút). Mọi số còn lại đo ngày 27/11/2026. Nếu đổi
   dữ liệu, chính sách hoặc mô hình thì chạy lại theo mục 9 (đổi chính sách / catalogue thì chạy `scripts.build_index`
   trước) rồi cập nhật bảng này.
@@ -980,7 +981,7 @@ Kết quả (chạy lần đầu 08/11/2026, chạy lại 09/11/2026 14:18: số
 
 ### 9.2. Unit test các công thức khuyến nghị (`tests/`)
 
-113 test pytest, không cần database (dữ liệu nhỏ dựng tay trong `tests/conftest.py`):
+115 test pytest, không cần database (dữ liệu nhỏ dựng tay trong `tests/conftest.py`):
 
 - `test_features.py`: r(u,i) = Σ w·ln(1 + n) đúng trọng số từng hành vi (thêm giỏ + bấm = 4,159), giảm còn một nửa
   sau một nửa đời, Min-Max, vector đặc trưng (giá và phân khúc giá trong từng danh mục, RAM / bộ nhớ đọc từ phiên bản);
@@ -1150,7 +1151,7 @@ database khác, nên lần này so **trên cùng máy, cùng database**:
   - `pol-shipping-fee` nay đạt: "phí mặc định 30.000đ cho mỗi đơn, không phân biệt giá trị đơn. Một số tỉnh / thành có
     phí riêng…".
   - Còn 2 câu trượt `acc-order-code`, `act-cancel`, cùng lý do dữ liệu như trên (mã đơn không thuộc tài khoản kiểm thử).
-  - Kết quả 30/30 ngày 09/11 là trên database cũ; số **28/30 này mới là số hiện tại**.
+  - **30/11/2026**: sau khi cập nhật 3 câu hỏi cho khớp dữ liệu hiện tại (`rec-upgrade` sang iPhone 16, `acc-order-code` sang DH00001271, `act-cancel` sang DH00000159), đạt **30/30 (100%)**, 25,8 giây / câu (`evals/results/20261130-2148.json`, đang là `latest.md`). Cùng ngày, với bộ câu hỏi cũ, kết quả là 27/30 (`20261130-2119.json`); mô hình chạy cục bộ nên kết quả có thể dao động giữa các lần chạy.
 
 Kết quả nằm ở `AI_Service/evals/results/latest.md` (bảng tỉ lệ đạt theo nhóm, thời gian trả lời, chi phí, danh sách câu trượt kèm lý do). Bản chi tiết từng câu (câu trả lời, tool đã gọi, token) nằm ở `evals/results/<thời gian>.json`. Logic chấm điểm đã được kiểm tra bằng agent giả: bắt đúng thiếu tool, thiếu / thừa cụm từ, sai giá, đề xuất thao tác thừa.
 
