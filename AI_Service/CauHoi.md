@@ -147,7 +147,7 @@ Thao tác ghi (thêm giỏ, huỷ đơn) chỉ là **đề xuất**, khách bấ
 
 ## C. Câu hỏi và cách trả lời
 
-### C1. Về tham số, công thức 
+### C1. Về tham số, công thức
 
 **Q1. Cross-sell chọn các tham số cho công thức kiểu gì?**
 Có hai nhóm, cần nói rõ để không bị bắt bẻ:
