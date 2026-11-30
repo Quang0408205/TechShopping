@@ -1,19 +1,20 @@
-# Bộ câu hỏi bảo vệ: Backend, Frontend, Cơ sở dữ liệu
+# Bộ câu hỏi bảo vệ: Nghiệp vụ, PostgreSQL và Redis
 
-Tài liệu ôn bảo vệ cho phần còn lại của hệ thống TechShopping (POY). Phần AI (khuyến nghị, chatbot, RAG) có file riêng:
-[AI_Service/CauHoi.md](AI_Service/CauHoi.md).
+Tài liệu ôn bảo vệ hệ thống TechShopping (POY). Phần AI (khuyến nghị, chatbot, RAG) có file riêng: [AI_Service/CauHoi.md](AI_Service/CauHoi.md).
 
-> **Phần G (câu hỏi về chức năng và luồng dữ liệu, Q110–Q204)** là phần hội đồng thường tập trung hỏi: mỗi chức năng chạy thế nào, dữ liệu đi qua đâu, ai được làm, lỗi giữa chừng thì sao. Nên học phần G trước, rồi mới tới các phần kỹ thuật. **Phần H (Q205–Q269)** là câu hỏi về khu nội bộ: nhân viên, quản lý chi nhánh, ADMIN.
+**Cách dùng:** học theo thứ tự A → B → C (hiểu nghiệp vụ), D → E → F (hiểu dữ liệu), rồi luyện G (câu hỏi nghiệp vụ) và H (câu hỏi PostgreSQL + Redis). Mục I là danh sách điểm yếu nên tự nói trước và các file cần mở khi hội đồng hỏi sâu.
 
-Thông tin lấy từ [readme.md](readme.md), `backend/Tech/`, `frontend/`, `database/` và `docker-compose.yml`. Khi một con số có thể đổi
-theo dữ liệu (số bảng, số test), hãy mở lại file nguồn trước ngày bảo vệ.
+**Hai cách nói.** Mỗi nghiệp vụ ở B và C đều có hai khối:
+- **Nói kỹ thuật:** dùng khi hội đồng hỏi chuyên môn (API, giao dịch, khoá, bảng, sự kiện, bảo mật).
+- **Nói đời thường:** dùng khi giải thích cho người không rành công nghệ, kể như chuyện ở một cửa hàng.
 
-> Nguyên tắc trả lời: (1) nói thẳng điểm yếu trước khi hội đồng chỉ ra; (2) mọi lựa chọn đều có lý do; (3) khi đó là lựa chọn
-> thiết kế đánh đổi (ví dụ lưu token ở `localStorage`) thì nêu cả mặt được lẫn mặt mất.
+**Nguồn và độ tin cậy.** Viết lại từ [docs/claude_context.md](docs/claude_context.md), [readme.md](readme.md), `database/techshopping.sql` + `database/migrations/`, `docker-compose.yml`, `application.yml` và mã nguồn backend (`security/RefreshTokenService`, `cache/ReadCache`, các `*RateLimiter`, `service/impl/...`). Tên bảng, cột, ràng buộc, khoá Redis, thời hạn (TTL) ở D và E được đối chiếu trực tiếp với các file đó. Chỗ nào chưa đọc lại mã thì ghi "xem lại mã". Các con số có thể đổi theo dữ liệu (số bảng, số test, giá trị cấu hình): mở lại file nguồn trước ngày bảo vệ.
+
+> Nguyên tắc trả lời: (1) nói thẳng điểm yếu trước khi hội đồng chỉ ra; (2) mọi lựa chọn đều có lý do; (3) khi là lựa chọn đánh đổi thì nêu cả mặt được lẫn mặt mất; (4) không chắc thì nói "em xin phép mở mã nguồn", đừng đoán.
 
 ---
 
-## A. Tóm tắt hệ thống (đọc trước)
+## A. Tóm tắt hệ thống
 
 ### A1. Kiến trúc
 
@@ -21,1038 +22,1184 @@ theo dữ liệu (số bảng, số test), hãy mở lại file nguồn trước
 Trình duyệt ──► nginx (giao diện tĩnh + chuyển tiếp /api, /uploads)
                    │
                    ▼
-              Spring Boot (REST API /api/v1) ──► PostgreSQL 16 + pgvector
-                   │                         └─► Redis 7 (cache đọc, refresh token, giới hạn tốc độ)
+              Spring Boot (REST /api/v1) ──► PostgreSQL 16 + pgvector   (dữ liệu nghiệp vụ, nguồn sự thật)
+                   │                    └─► Redis 7                     (cache đọc, refresh token, bộ đếm giới hạn)
                    ▼
               AI Service (FastAPI) ──► Ollama (Qwen3 8B)
 ```
 
 | Thành phần | Công nghệ | Vai trò |
 |---|---|---|
-| Frontend | HTML, CSS, JavaScript thuần (không framework) | Khu khách (`customer/`, `auth/`, trang chủ) và khu nội bộ (`admin/`), gọi API bằng `fetch` |
-| Backend | Spring Boot 4.0.8, Java 21, Spring Security (OAuth2 resource server, JWT), Spring Data JPA | Nghiệp vụ, phân quyền, REST `/api/v1`, Swagger tự sinh |
-| Cơ sở dữ liệu | PostgreSQL 16 + pgvector | 73 bảng trong `techshopping.sql`, tổng 78 bảng nghiệp vụ + 4 view khi cộng migration |
-| Cache | Redis 7 | Cache đọc, refresh token, khoá đăng nhập, giới hạn tốc độ |
+| Frontend | HTML, CSS, JavaScript thuần | Khu khách (`customer/`, `auth/`, trang chủ) và khu nội bộ (`admin/`), gọi API bằng `fetch` |
+| Backend | Spring Boot 4, Java 21, Spring Security (JWT), Spring Data JPA | Toàn bộ nghiệp vụ và phân quyền |
+| PostgreSQL 16 + pgvector | `postgres_data` volume | Nơi **lưu bền** mọi dữ liệu nghiệp vụ và kho tri thức vector của chatbot |
+| Redis 7 | `redis:7-alpine` | Dữ liệu **tạm thời, mất được**: cache đọc, refresh token, token đặt lại mật khẩu, bộ đếm chống lạm dụng |
+| AI Service | Python 3.11, FastAPI | Khuyến nghị và chatbot, chỉ backend gọi vào (khoá nội bộ) |
 | Triển khai | Docker Compose | `postgres`, `redis`, `backend`, `ai-service`, `frontend` (nginx) |
 
-### A2. Bốn vai trò
+### A2. Bốn vai trò và ma trận quyền
 
-| Vai trò | Làm được |
-|---|---|
-| `CUSTOMER` | Mua hàng, giỏ, đơn của mình, bảo hành / trả hàng, đánh giá |
-| `STAFF` | Xử lý đơn, trả góp, hậu mãi, tồn kho của **chi nhánh được gán**; không xem doanh thu |
-| `BRANCH_MANAGER` | Như STAFF + doanh thu chi nhánh + tuyển / quản lý nhân viên chi nhánh mình (tối đa 1 quản lý mỗi chi nhánh) |
-| `ADMIN` | Toàn hệ thống; với đơn, trả góp, hậu mãi chỉ **xem và điều phối** (đổi chi nhánh xử lý), không trực tiếp xử lý |
+Tài khoản nội bộ có **đúng một** vai trò và không bao giờ đồng thời là khách. Quyền được kiểm ở backend trên **mọi** request, đọc vai trò và phân công chi nhánh từ database chứ không tin vai trò trong token.
 
-### A3. Các luồng quan trọng
+| Việc | CUSTOMER | STAFF | BRANCH_MANAGER | ADMIN |
+|---|---|---|---|---|
+| Mua hàng, giỏ, đơn của mình, hậu mãi của mình | ✅ | — | — | — |
+| Xem đơn / trả góp / hậu mãi / tồn kho | chỉ của mình | chi nhánh mình | chi nhánh mình | mọi chi nhánh |
+| **Xử lý** đơn, thanh toán, trả góp, hậu mãi, tin liên hệ | — | ✅ | ✅ | ❌ chỉ xem |
+| Đổi chi nhánh xử lý của đơn `PENDING` | — | — | — | ✅ |
+| Nhập kho, phiếu nhập, chuyển kho | — | chi nhánh mình | chi nhánh mình | mọi chi nhánh |
+| Doanh thu, báo cáo, xuất Excel | — | ❌ | chi nhánh mình | mọi chi nhánh |
+| Tuyển và quản lý nhân sự | — | — | chỉ STAFF, vào chi nhánh mình | STAFF / quản lý mọi chi nhánh, tạo ADMIN |
+| Sản phẩm, danh mục, thương hiệu, khuyến mãi, voucher, combo, chi nhánh, phí giao, hạng thành viên, người dùng, nhật ký, đối soát | — | — | — | ✅ |
 
-- **Đơn hàng:** `PENDING → CONFIRMED → SHIPPING → DELIVERED`; `CANCELLED` từ `PENDING` hoặc `CONFIRMED`. Khách chỉ huỷ được khi `PENDING`. Xác nhận đơn trừ kho chi nhánh, huỷ đơn đã xác nhận hoàn kho. Mọi lần đổi trạng thái ghi `order_status_history` và phát sự kiện gửi email.
-- **Thanh toán:** COD, chuyển khoản VietQR (webhook kiểu SePay, khớp mã `DH` + 8 số và đúng số tiền), thẻ quốc tế Stripe Checkout (chỉ khoá thử), trả góp 0% (đối tác mô phỏng, đơn từ 3.000.000đ, kỳ hạn 3 / 6 / 9 / 12).
-- **Giá:** server quyết định, lấy giá thấp hơn giữa giảm thủ công và khuyến mãi đang chạy. Thứ tự giảm: khuyến mãi sản phẩm → combo → voucher → điểm. Phí giao mặc định 30.000đ, ADMIN đặt phí riêng từng tỉnh, nhận tại cửa hàng miễn phí.
-- **Tích điểm:** 1 điểm / 10.000đ tiền hàng thực trả, nhân hệ số hạng (Thành viên / Bạc 50 triệu / Vàng 150 triệu / Kim cương 300 triệu); dùng 1 điểm = 1.000đ, tối đa 10% giá trị hàng.
-- **Bảo mật:** JWT access 30 phút (HS256), refresh token 7 ngày lưu Redis, sai mật khẩu 5 lần trong 15 phút thì khoá 15 phút.
+### A3. Các luồng quan trọng (tóm tắt)
+
+- **Đơn hàng:** `PENDING → CONFIRMED → SHIPPING → DELIVERED`; `CANCELLED` từ `PENDING` hoặc `CONFIRMED`. Đặt hàng **không trừ kho**; xác nhận mới trừ kho chi nhánh; huỷ đơn đã xác nhận hoàn kho.
+- **Thanh toán:** COD, chuyển khoản VietQR (webhook, khớp mã `DH` + 8 số và đúng số tiền), thẻ Stripe (khoá thử), trả góp 0% (đối tác mô phỏng, đơn từ 3.000.000đ).
+- **Giá:** server quyết định; thứ tự giảm: khuyến mãi sản phẩm → combo → voucher → điểm; phí giao tính riêng (mặc định 30.000đ).
+- **Điểm:** 1 điểm / 10.000đ tiền hàng thực trả × hệ số hạng; dùng 1 điểm = 1.000đ, tối đa 10% giá trị hàng.
+- **Bảo mật:** JWT access 30 phút, refresh token 7 ngày (lưu băm trong Redis), sai mật khẩu 5 lần trong 15 phút thì khoá 15 phút.
 
 ---
 
-## B. Câu hỏi về Backend
-
-### B1. Kiến trúc và công nghệ
-
-**Q1. Vì sao chọn Spring Boot, Java 21?**
-Hệ sinh thái trưởng thành cho nghiệp vụ nhiều ràng buộc (giao dịch, bảo mật, JPA, kiểm tra dữ liệu), Spring Security có sẵn OAuth2 resource server cho JWT, Swagger tự sinh tài liệu, và kiểm thử tích hợp bằng MockMvc. Java 21 có kiểu `record`, `switch` biểu thức (dùng trong `OrderStatus.canMoveTo`), luồng ảo nếu cần mở rộng.
-
-**Q2. Kiến trúc phân tầng ra sao?**
-`controller` (nhận request, kiểm tra đầu vào) → `service` (nghiệp vụ, giao dịch) → `repository` (Spring Data JPA) → `entity`. Giữa controller và service dùng `dto` (request / response) và `mapper`, nên entity không lộ ra ngoài API. Thư mục `config`, `security`, `cache`, `exception` chứa phần cắt ngang.
-
-**Q3. Vì sao tách DTO với entity?**
-Entity phản ánh bảng và có quan hệ lazy; trả thẳng ra API dễ lộ trường nhạy cảm (mật khẩu băm, giá vốn), gây lỗi lazy-loading và gắn chặt API với cấu trúc bảng. DTO cho phép kiểm soát chính xác trường nào ra / vào, và đổi bảng mà không vỡ API.
-
-**Q4. Vì sao `ddl-auto: validate` chứ không `update`?**
-Cấu trúc database do `techshopping.sql` và các file `migrations/` quản lý có chủ đích; Hibernate chỉ **kiểm tra** entity khớp bảng, thiếu bảng / cột thì không khởi động (đã gặp: thiếu bảng `user_preferences` làm test lỗi). `update` tự sửa schema nguy hiểm trên dữ liệu thật và khó kiểm soát.
-
-**Q5. Có dùng Flyway / Liquibase không?**
-Không. Migration là các file SQL chạy lại được nhiều lần (idempotent) đặt trong `database/migrations/`, thứ tự ghi ở `migrations/README.md`. Đây là điểm yếu: không có bảng theo dõi phiên bản migration đã chạy, phải làm tay. Nâng cấp tự nhiên là chuyển sang Flyway.
-
-**Q6. API được tài liệu hoá thế nào?**
-springdoc-openapi tự sinh từ controller: Swagger UI ở `/swagger-ui.html`, đặc tả ở `/v3/api-docs`.
-
-**Q7. Cấu hình bí mật quản lý thế nào?**
-Mọi khoá nằm ở biến môi trường (`JWT_SECRET`, `STRIPE_SECRET_KEY`, mật khẩu SMTP...), đọc qua `application.yml` với `${...}`; file `.env` không commit, chỉ có `.env.example`. JWT secret để trống thì ứng dụng không chạy. ADMIN đầu tiên tạo từ `ADMIN_EMAIL / ADMIN_USERNAME / ADMIN_PASSWORD` chỉ khi **chưa có ADMIN nào**.
-
-**Q8. Backend xử lý lỗi thống nhất thế nào?**
-`GlobalExceptionHandler` bắt `BusinessException`, `ResourceNotFoundException`, `TooManyRequestsException` và lỗi kiểm tra dữ liệu, trả JSON cùng một khuôn với mã lỗi (`ErrorCode`). Lỗi bảo mật 401 / 403 có `RestAuthenticationEntryPoint` và `RestAccessDeniedHandler` trả cùng khuôn nên frontend chỉ cần một cách xử lý.
-
-**Q9. Phân trang và sắp xếp xử lý ra sao?**
-`default-page-size: 20`, `max-page-size: 100` (chặn client xin 1 triệu dòng). Thuộc tính sắp xếp không tồn tại trả lỗi `MALFORMED_REQUEST` thay vì lỗi 500.
-
-### B2. Bảo mật và phân quyền
-
-**Q10. Luồng đăng nhập và JWT hoạt động thế nào?**
-Đăng nhập đúng thì cấp **access token** (JWT, HS256, 30 phút) và **refresh token** (chuỗi ngẫu nhiên 32 byte, 7 ngày). Request sau gửi `Authorization: Bearer <access>`. Hết hạn thì frontend gọi `/auth/refresh` đổi lấy cặp token mới.
-
-**Q11. Vì sao access token ngắn, refresh token dài?**
-Access token bị lộ thì thời gian lợi dụng chỉ tối đa 30 phút; refresh token dài để khách không phải đăng nhập lại liên tục, và refresh token **thu hồi được** vì nằm ở phía server.
-
-**Q12. Refresh token lưu ở đâu, có an toàn không?**
-Lưu trong **Redis**, khoá là SHA-256 của token (không lưu token thô), nên lộ dump Redis cũng không dùng được. Có thêm tập token của từng người dùng để thu hồi hàng loạt.
-
-**Q13. Refresh token xoay vòng (rotation) là gì?**
-Mỗi lần đổi token, token cũ bị xoá bằng `GETDEL` (nguyên tử) và cấp token mới. Token cũ chỉ dùng **một lần**, dùng lại bị `INVALID_TOKEN`. Nhờ vậy kẻ trộm token đã bị người dùng thật dùng trước thì không dùng được.
-
-**Q14. Làm sao thu hồi phiên khi đổi vai trò, khoá tài khoản, đổi mật khẩu?**
-Gọi thu hồi tất cả refresh token của người dùng đó. Ngoài ra quyền được kiểm **ở mọi request, đọc vai trò và phân công chi nhánh từ database**, không tin vào nội dung token, nên đổi vai trò có hiệu lực ngay dù access token cũ chưa hết hạn.
-
-**Q15. Vì sao không tin vai trò trong JWT?**
-JWT đã ký không sửa được nhưng **không thu hồi được** trước khi hết hạn. Nếu tin claim vai trò, nhân viên bị hạ quyền vẫn làm được việc cũ đến 30 phút. Đọc từ database tốn thêm một truy vấn nhưng đúng ngay.
-
-**Q16. Chống dò mật khẩu thế nào?**
-Sai mật khẩu 5 lần trong 15 phút thì khoá tài khoản 15 phút (`LoginAttemptLimiter`, khoá Redis theo hash định danh, không lưu email thô). Đăng ký và refresh có giới hạn theo IP. Mật khẩu băm BCrypt.
-
-**Q17. Vì sao khoá theo tài khoản mà không chỉ theo IP?**
-Kẻ tấn công có thể đổi IP; khoá theo tài khoản chặn dò một tài khoản từ nhiều IP. Nhược điểm: kẻ xấu cố ý nhập sai để khoá nạn nhân (DoS tài khoản), nên thời gian khoá ngắn (15 phút) và có giới hạn theo IP đi kèm.
-
-**Q18. Quên mật khẩu hoạt động thế nào?**
-Gửi email chứa liên kết có hạn 30 phút, **dùng một lần**; đặt lại xong thì kết thúc mọi phiên đang đăng nhập.
-
-**Q19. Đăng nhập Google xử lý thế nào?**
-Chỉ chấp nhận email đã được Google xác minh; gắn vào tài khoản cùng email hoặc tạo khách mới. Tài khoản nhân sự không dùng Google (tránh việc ai đó có email trùng lấy quyền nội bộ).
-
-**Q20. Tài khoản nhân viên khởi tạo thế nào, có an toàn không?**
-Tạo bằng **mật khẩu tạm**: phải đổi ở lần đăng nhập đầu, hết hạn sau 7 ngày (`PasswordChangeRequiredFilter` chặn mọi API khác cho đến khi đổi). Với ADMIN mới, mật khẩu tạm là chuỗi ngẫu nhiên hiện đúng một lần, và tạo ADMIN phải gõ lại tên đăng nhập để xác nhận. Không bao giờ tắt hay xoá ADMIN cuối cùng.
-
-**Q21. Ma trận phân quyền được thực thi ở đâu?**
-Hai lớp: (1) `SecurityConfig` theo đường dẫn (ví dụ `/api/v1/admin/**` chỉ ADMIN, `/api/v1/admin/orders/**` cho STAFF / BRANCH_MANAGER / ADMIN, `/api/v1/branch/**` chỉ BRANCH_MANAGER, mọi đường dẫn còn lại không khai báo bị **từ chối**); (2) trong service, kiểm tra **phạm vi chi nhánh** (nhân viên chỉ thấy đơn / kho chi nhánh mình). Có kịch bản kiểm thử gọi hàng chục hành động bằng năm kiểu người gọi để so với luật.
-
-**Q22. Vì sao cần kiểm tra trong service chứ không chỉ ở `SecurityConfig`?**
-`SecurityConfig` chỉ biết **vai trò**, không biết **dữ liệu nào thuộc ai**. Nhân viên chi nhánh A gọi đúng API được phép nhưng với mã đơn của chi nhánh B thì service phải từ chối. Khách chỉ xem được đơn của chính mình (hỏi đơn của người khác trả 404, không lộ sự tồn tại).
-
-**Q23. CSRF có bật không?**
-Tắt, vì API **không dùng cookie phiên** (stateless, xác thực bằng header `Authorization`); CSRF chỉ nguy hiểm khi trình duyệt tự gắn thông tin đăng nhập (cookie). Đổi lại phải chống XSS cẩn thận (Q70).
-
-**Q24. CORS cấu hình thế nào?**
-Cấu hình qua `CorsProperties`. Khi chạy qua nginx, trình duyệt chỉ thấy một địa chỉ (nginx chuyển `/api` sang backend) nên **không cần CORS**; CORS chỉ cần khi mở giao diện ở cổng khác lúc phát triển.
-
-**Q25. Nhật ký thao tác (audit log) ghi gì?**
-Mọi yêu cầu **ghi** thành công của nhân viên, quản lý, ADMIN: ai (tên, vai trò), lúc nào, làm gì, trên đối tượng nào, IP, dữ liệu đã gửi (che mật khẩu, mã thẻ, CCCD, token). Yêu cầu bị từ chối hoặc lỗi và các lần chỉ xem không ghi. Chỉ ADMIN xem được; nhật ký chỉ thêm, không có thao tác sửa / xoá.
-
-**Q26. Vì sao audit log che dữ liệu nhạy cảm?**
-Chính nhật ký sẽ thành nơi lộ dữ liệu nếu ghi nguyên văn. `SensitiveData` che các trường đã biết trước khi lưu.
-
-**Q27. Webhook ngân hàng được xác thực thế nào?**
-Nhà cung cấp gửi khoá bí mật (`Authorization: Apikey <key>` hoặc `X-Webhook-Secret`); khoá trống thì webhook **tắt**. Stripe dùng chữ ký `whsec_` và chống gửi lại sau 5 phút. Không có xác thực thì ai cũng giả được "tiền đã về".
-
-**Q28. Upload ảnh có kiểm tra gì?**
-Giới hạn 5 MB mỗi file (6 MB mỗi request); loại file được xác định bằng **12 byte đầu của nội dung** (chữ ký file), không tin đuôi file hay `Content-Type` do client gửi; tên file lưu là UUID ngẫu nhiên (không dùng tên gốc, tránh ghi đè và path traversal); tài khoản chỉ được dùng ảnh do chính hệ thống lưu (không nhận URL tuỳ ý làm ảnh đại diện). Tomcat đọc bỏ phần còn lại của upload quá lớn để client nhận JSON 413 thay vì ngắt kết nối.
-
-**Q29. Chống SQL injection ra sao?**
-Dùng Spring Data JPA và truy vấn có tham số (`:name`), không nối chuỗi SQL từ dữ liệu người dùng.
-
-### B3. Đơn hàng, tồn kho, giao dịch
-
-**Q30. Làm sao tránh bán vượt tồn kho khi hai người đặt cùng lúc?**
-Khi xác nhận đơn, khoá các dòng tồn kho của chi nhánh bằng `SELECT … FOR UPDATE` (`PESSIMISTIC_WRITE`) trước khi trừ. Hai giao dịch cùng sản phẩm phải xếp hàng, người sau thấy số đã trừ.
-
-**Q31. Khoá bi quan hay lạc quan, vì sao?**
-Bi quan, vì tồn kho là nơi **tranh chấp cao** và sai là hậu quả nặng (bán hàng không có). Khoá lạc quan (`@Version`) hợp khi ít xung đột; ở đây sẽ phải thử lại nhiều. Khoá bi quan thêm chi phí chờ nhưng đơn giản và đúng.
-
-**Q32. Có nguy cơ deadlock không, xử lý thế nào?**
-Khi khoá nhiều dòng, truy vấn sắp xếp theo `variant_id` (`order by i.id.variantId`) nên mọi giao dịch khoá theo **cùng một thứ tự**, loại deadlock do khoá chéo.
-
-**Q33. Đơn giao tận nhà được gán chi nhánh thế nào?**
-Tự gán cho chi nhánh **khớp địa chỉ giao nhất (so khớp chữ quận / thành phố, không dùng bản đồ; xem Q123) mà còn đủ hàng cho cả đơn** (`NearestStoreResolver`). Hết hàng ở mọi chi nhánh đang mở thì sản phẩm hiện "Hết hàng". ADMIN đổi được chi nhánh của đơn đang chờ.
-
-**Q34. Vì sao trừ kho lúc xác nhận chứ không lúc đặt?**
-Đơn chuyển khoản / thẻ chưa thanh toán có thể bị bỏ; trừ lúc đặt sẽ giữ hàng vô thời hạn. Đánh đổi: giữa lúc đặt và xác nhận hàng có thể hết (khi đó nhân viên liên hệ khách). Đây là quyết định nghiệp vụ.
-
-**Q35. Giá tiền được tính ở đâu, có tin giá từ client không?**
-Không. Giá hiển thị và giá tính tiền **do server quyết định** (giá thấp hơn giữa giảm thủ công và khuyến mãi đang chạy, rồi combo, voucher, điểm). Client chỉ gửi mã sản phẩm / phiên bản / số lượng. Đơn đã đặt **giữ nguyên giá** dù sau đó đổi giá.
-
-**Q36. Vì sao dùng `decimal` thay vì `double` cho tiền?**
-`double` có sai số nhị phân (0,1 + 0,2 ≠ 0,3). Tiền dùng `decimal(15, 2)` trong database và `BigDecimal` trong Java.
-
-**Q37. Thứ tự áp dụng giảm giá là gì và vì sao quan trọng?**
-Khuyến mãi sản phẩm → combo → voucher → điểm. Voucher tính trên giá **đã** khuyến mãi, không giảm phí ship; điểm tối đa 10% giá trị hàng. Thứ tự quyết định số tiền cuối, nên phải cố định và có test.
-
-**Q38. Voucher kiểm tra những điều kiện nào?**
-Phạm vi (toàn bộ hoặc theo danh mục), đơn tối thiểu, mức giảm tối đa, tổng lượt, lượt mỗi khách, thời hạn. Đơn huỷ trước khi giao thì trả lại lượt (`voucher_usages`). Trang thanh toán hiện lý do khi mã chưa đủ điều kiện.
-
-**Q39. Huỷ đơn xử lý gì?**
-Đổi trạng thái `CANCELLED`, hoàn kho nếu đã xác nhận, trả lượt voucher, hoàn điểm đã dùng; đơn đã thanh toán mà huỷ thì trừ lại điểm đã tích và chi tiêu; thanh toán chờ hoàn tiền nếu tiền đã về; phát email.
-
-**Q40. Trả hàng xử lý ra sao?**
-Trong 7 ngày kể từ khi giao: duyệt → nhận hàng (chọn món còn bán được thì cộng lại kho) → hoàn tiền **đúng số đã trả** (kể cả phần giảm combo, voucher). Hoàn điểm đã dùng và trừ điểm đã tích tương ứng.
-
-**Q41. Bảo hành tính thế nào?**
-Phiếu bảo hành **sinh khi đơn được giao**, theo số tháng bảo hành của sản phẩm; yêu cầu bảo hành chỉ nhận khi còn hạn.
-
-**Q42. Chuyển khoản tự động khớp đơn thế nào?**
-Webhook nhận nội dung chuyển khoản, đọc mã `DH` + 8 số; khớp mã **và đúng số tiền** thì đơn thành "đã nhận tiền". Giao dịch lạ (sai tiền, đơn đã huỷ, không có mã) giữ ở trang Đối soát để ADMIN gán tay hoặc bỏ qua (kèm lý do).
-
-**Q43. Webhook được gửi hai lần thì sao (idempotent)?**
-Mỗi giao dịch ngân hàng được lưu vào `bank_transactions` kèm trạng thái (`MATCHED / UNMATCHED / REVIEW / RESOLVED / IGNORED`); Stripe có chống gửi lại sau 5 phút. **Chưa kiểm chứng trong lúc soạn tài liệu** việc cùng một giao dịch gửi hai lần có bị tính hai lần không: hãy đọc `BankTransactionServiceImpl` trước khi trả lời chắc chắn.
-
-**Q44. Trả góp "mô phỏng" nghĩa là gì?**
-Đối tác (thẻ tín dụng, công ty tài chính) chưa kết nối thật; có cổng chung để trả lời hồ sơ và tự quyết sau vài giây (cấu hình `auto-decide-seconds`). Kết quả đi qua **cùng đoạn code** với webhook thật `POST /payments/installment/webhook`, nên thay bằng đối tác thật chỉ cần gọi webhook đó.
-
-**Q45. Thanh toán Stripe giải quyết khi chạy máy cá nhân không có webhook thế nào?**
-Khi khách quay về trang cửa hàng, backend **hỏi lại Stripe** phiên đã trả chưa. Khi có tên miền công khai thì webhook xác nhận cả khi khách đóng trình duyệt. Chỉ ghi nhận đã trả khi đúng số tiền và đơn vị tiền.
-
-**Q46. Vì sao Stripe chỉ ở chế độ thử?**
-Stripe không mở tài khoản người bán ở Việt Nam và không chuyển tiền về ngân hàng Việt Nam. Không có khoá thì hình thức "Thẻ quốc tế" **tự ẩn**.
-
-**Q47. Giá vốn và lợi nhuận tính thế nào?**
-Giá vốn **bình quân gia quyền** theo phiên bản, tính trên tồn kho mọi chi nhánh, cập nhật khi phiếu nhập hoàn tất. Khi đơn được xác nhận, giá vốn của từng dòng được **chốt lại** để báo cáo lợi nhuận không đổi về sau dù nhập thêm hàng giá khác. Báo cáo nói rõ số sản phẩm chưa có giá vốn.
-
-**Q48. Phiếu nhập hàng và chuyển kho có luồng thế nào?**
-Nhập: `DRAFT → COMPLETED / CANCELLED`; nháp sửa / huỷ tự do, chỉ khi hoàn tất mới cộng kho và ghi sổ. Chuyển kho: `DRAFT → IN_TRANSIT → RECEIVED / CANCELLED`; gửi hàng thì kho gửi giảm ngay (không đủ thì không gửi và báo dòng thiếu), nhận hàng thì kho nhận tăng, huỷ khi đang chuyển trả hàng về kho gửi. Mọi bước ghi `stock_movements` kèm mã phiếu.
-
-**Q49. Hoa hồng nhân viên tính thế nào?**
-Mặc định 1% tổng đơn (`SALES_COMMISSION_RATE`) cho nhân viên xác nhận đơn đã giao, lưu ở `sales_records`.
-
-**Q50. Điểm tích luỹ và hạng tính ra sao?**
-1 điểm / 10.000đ tiền hàng **thực trả** × hệ số hạng. Cộng khi đơn đã thanh toán (chuyển khoản xác nhận, thẻ đã trả, trả góp được duyệt) hoặc khi giao với COD. Hạng đã đạt **không bị hạ**; ADMIN hạ ngưỡng thì khách đủ điều kiện được nâng ngay. Ngưỡng và hệ số lưu ở `loyalty_tiers` nên chỉnh được không cần sửa code.
-
-### B4. Email, tác vụ nền, cache
-
-**Q51. Vì sao email gửi sau khi giao dịch commit?**
-`OrderMailListener` dùng `@TransactionalEventListener(AFTER_COMMIT)`. Nếu gửi trong giao dịch mà giao dịch sau đó bị huỷ, khách nhận email về đơn không tồn tại; ngược lại mail lỗi không được làm hỏng đơn. Gửi chạy trên **luồng riêng**.
-
-**Q52. Mỗi email có được ghi lại không?**
-Có, bảng `email_log` với trạng thái `SENT / FAILED / SKIPPED`. Không gửi tới địa chỉ thử nghiệm (`.test`, `.invalid`...).
-
-**Q53. Chống dùng email làm công cụ spam người khác thế nào?**
-Mỗi địa chỉ nhận chỉ vài chục mail mỗi giờ (cửa sổ 1 giờ, đếm ở Redis); liên kết theo dõi đơn chứa mã ngẫu nhiên 64 ký tự và chỉ hiện tiến trình + sản phẩm, không có số điện thoại hay địa chỉ chi tiết.
-
-**Q54. Có tác vụ định kỳ nào?**
-Hai tác vụ `@Scheduled`: `StockAlertJob` (mặc định mỗi 10 phút) gửi email "có hàng lại" cho người đã đăng ký; `WishlistPriceAlertJob` (mỗi giờ) so giá hiện tại với mốc đã lưu của sản phẩm yêu thích, giảm thì gom các sản phẩm của cùng một khách vào một email rồi hạ mốc.
-
-**Q55. Redis cache dùng cho gì, có cache sai dữ liệu không?**
-Cache đọc cho danh mục, thương hiệu, trang chi tiết sản phẩm, phiên bản, ảnh, thông số, báo cáo. Khoá có **số phiên bản** (`cache:<tên>:<ver>:<khoá>`): xoá cả nhóm chỉ cần tăng số phiên bản, mục cũ tự hết hạn. Việc xoá chạy **sau khi giao dịch commit**, nên không ai nạp lại cache bằng dòng cũ. **Tồn kho luôn đọc mới**, không cache.
-
-**Q56. Redis chết thì sao?**
-Mọi lỗi Redis hoặc JSON được ghi log rồi **đọc thẳng database**; cache không bao giờ làm sập cửa hàng. Nhưng refresh token nằm ở Redis nên **đăng nhập mới / làm mới token sẽ lỗi** khi Redis chết; đây là điểm phụ thuộc cần nêu.
-
-**Q57. Vì sao dùng Redis cho giới hạn tốc độ mà không dùng bộ nhớ trong ứng dụng?**
-Giới hạn theo IP / tài khoản phải **dùng chung** giữa nhiều bản backend; bộ nhớ trong chỉ đúng khi chạy một bản. Redis cũng tự hết hạn khoá.
-
-### B5. Kiểm thử và chất lượng
-
-**Q58. Có bao nhiêu test, loại nào?**
-903 test JUnit đạt (133 lớp), gồm test đơn vị (Mockito) và test tích hợp với **database thật** (`techshopping_test`) qua MockMvc, phủ xác thực, phân quyền, giỏ hàng, đơn hàng, thanh toán, trả góp, tồn kho, khuyến mãi, hậu mãi, đánh giá, báo cáo, nhập Excel, cache, giới hạn tốc độ.
-
-**Q59. Vì sao test tích hợp dùng database thật mà không H2?**
-H2 khác PostgreSQL ở khoá, kiểu dữ liệu, ràng buộc `CHECK`, truy vấn native (`ON CONFLICT`...). Hệ thống dùng đúng các tính năng này nên test trên PostgreSQL mới đáng tin.
-
-**Q60. Test có bắt được lỗi thật chưa?**
-Có: ví dụ lần chạy 27/11 ra 403 lỗi vì database kiểm thử thiếu bảng `user_preferences` (Hibernate `validate` báo thiếu bảng). Lỗi nằm ở **môi trường**, chạy migration thì 903 / 903 đạt. Cũng cho thấy `validate` có tác dụng.
-
-**Q61. Kiểm thử phân quyền thế nào?**
-Ngoài test từng controller, có kịch bản "ma trận quyền": gọi hàng chục hành động quan trọng bằng năm kiểu người gọi (chưa đăng nhập, khách, nhân viên, quản lý, ADMIN) và so với luật.
-
-**Q62. Có kiểm thử hiệu năng / tải chưa?**
-Chưa có kiểm thử tải chính thức. Nên thừa nhận, và nói các biện pháp đã có: cache đọc, chỉ mục, phân trang tối đa 100, giới hạn tốc độ. Đây là điểm cần làm tiếp (ví dụ k6 / JMeter).
+## B. Nghiệp vụ theo từng vai trò
+
+### B1. CUSTOMER (khách hàng)
+
+**Nói kỹ thuật**
+- *Nguồn gốc tài khoản:* tự đăng ký (`POST /auth/register`) hoặc đăng nhập Google; tạo `users` + `user_roles` (CUSTOMER) + `customer_profiles` (điểm, tổng chi tiêu, hạng).
+- *Được làm:*
+  1. Duyệt, lọc, tìm sản phẩm (cả khi chưa đăng nhập); yêu thích (`wishlist_items`), so sánh tối đa 4 sản phẩm cùng danh mục; sản phẩm đã xem lưu ở trình duyệt.
+  2. Giỏ hàng (`carts` / `cart_items`, lưu trên server), đặt hàng (`POST /orders`) với địa chỉ giao hoặc nhận tại cửa hàng, voucher, điểm, thông tin xuất hoá đơn công ty.
+  3. Thanh toán bốn hình thức; **Huỷ thanh toán** (đơn chuyển khoản / thẻ chưa trả: sản phẩm quay lại giỏ); tự huỷ đơn khi còn `PENDING` (đơn chuyển khoản đã trả thì phải nhập tài khoản nhận hoàn).
+  4. Xem đơn của mình (lọc, tìm), "Mua lại", theo dõi đơn không cần đăng nhập qua liên kết trong email.
+  5. Hậu mãi: yêu cầu bảo hành (còn hạn), bảo trì, trả hàng trong 7 ngày, kèm ảnh; theo dõi và huỷ yêu cầu.
+  6. Đánh giá (1–5 sao, tối đa 5 ảnh, nhãn "Đã mua hàng"), bấm "Hữu ích", đặt câu hỏi sản phẩm, đăng ký "báo khi có hàng", gửi form liên hệ.
+  7. Điểm và hạng thành viên (xem thẻ thành viên, lịch sử điểm); khuyến nghị cá nhân hoá (kèm bảng hỏi sở thích); chat với trợ lý AI.
+  8. Quản lý hồ sơ, ảnh đại diện, đổi mật khẩu; quên mật khẩu qua email.
+- *Không được làm:* xem đơn / hậu mãi của người khác (trả 404 / 403), vào khu `admin/`, tự gán điểm hay giá. Chatbot dùng đúng token của khách nên không vượt quyền.
+- *Bảng chính:* `users`, `customer_profiles`, `carts`, `cart_items`, `orders`, `order_items`, `payments`, `installment_orders`, `wishlist_items`, `warranty_requests`, `maintenance_requests`, `return_requests`, `reviews`, `product_questions`, `stock_subscriptions`, `contact_requests`, `loyalty_transactions`, `user_interactions`, `user_preferences`, `chat_sessions`.
+
+**Nói đời thường**
+Khách là người đi mua sắm. Họ xem hàng, thả tim món thích, bỏ vào giỏ, trả tiền theo cách mình chọn (nhận hàng rồi trả, chuyển khoản, quẹt thẻ hoặc trả góp). Mua xong họ theo dõi đơn, được tích điểm lên hạng, và nếu máy lỗi thì gửi yêu cầu bảo hành hoặc trả hàng trong 7 ngày. Họ có thể chấm sao và hỏi cửa hàng, hoặc chat với trợ lý. Khách chỉ thấy đồ của chính mình, không thấy gì của khách khác và không vào được khu nhân viên.
 
 ---
 
-## C. Câu hỏi về Frontend
+### B2. STAFF (nhân viên chi nhánh)
 
-### C1. Công nghệ và kiến trúc
+**Nói kỹ thuật**
+- *Nguồn gốc tài khoản:* do ADMIN hoặc quản lý chi nhánh tuyển (`employees` + `employee_assignments`), mật khẩu tạm (phải đổi lần đầu, hết hạn 7 ngày). Phải có **một phân công đang hiệu lực** (`NO_ACTIVE_STORE_ASSIGNMENT` nếu chưa có).
+- *Được làm (phạm vi chi nhánh mình, `StoreAccessGuard`):*
+  1. **Xử lý đơn:** xem đơn, đổi trạng thái theo luồng (`PATCH /admin/orders/{id}/status`), nhập mã vận đơn, in hoá đơn và phiếu giao hàng.
+  2. **Tiền:** ghi nhận đã nhận tiền (`POST …/payment/confirm`) và xác nhận đã hoàn tiền (`…/payment/refund`).
+  3. **Trả góp:** theo dõi hồ sơ, xem đối tác; ghi nhận kỳ thu (`POST /admin/installments/{id}/periods/{number}/pay`) và việc đối tác chuyển tiền; ở chế độ trình diễn mới trả lời thay đối tác (duyệt / từ chối).
+  4. **Hậu mãi:** hộp bảo hành, bảo trì, đổi trả: tiếp nhận, xử lý, hoàn tất hoặc từ chối kèm lý do; trả hàng: duyệt, nhận hàng (chọn món cộng lại kho), hoàn tiền.
+  5. **Kho:** xem tồn chi nhánh, nhập kho (phiếu nhập nhiều dòng, Excel), lập và xử lý phiếu chuyển kho; nhận cảnh báo hàng sắp hết.
+  6. **Chăm sóc khách:** trả lời / ẩn câu hỏi sản phẩm, xử lý tin liên hệ (ghi chú, lý do từ chối).
+  7. **Thông báo (chuông)** của chi nhánh; dashboard "Việc của tôi hôm nay" (chỉ bộ đếm, không có tiền).
+- *Không được làm:* xem doanh thu / báo cáo / xuất Excel; sửa sản phẩm, giá, khuyến mãi, voucher; vào đơn của chi nhánh khác (`ACCESS_DENIED`); quản lý nhân sự. Mọi thao tác ghi bị ghi nhật ký (`audit_logs`).
+- *Dữ liệu sinh ra:* `order_status_history` (ai, lúc nào), `stock_movements` (sổ kho), `sales_records` (doanh số, hoa hồng 1% cho **người đã xác nhận đơn**), `warranties` (khi giao), `staff_notification_reads`.
 
-**Q63. Vì sao dùng HTML / CSS / JS thuần mà không React, Vue?**
-Không cần bước build, triển khai chỉ là file tĩnh qua nginx, không phụ thuộc framework, và nhóm kiểm soát hoàn toàn mã. Đổi lại: phải tự quản lý trạng thái và cập nhật DOM, dễ lặp mã, khó mở rộng hơn khi giao diện phức tạp. Với quy mô đồ án (≈ 19 trang khách, ≈ 31 trang nội bộ) là chấp nhận được; nêu rõ đây là đánh đổi.
-
-**Q64. Mã JavaScript được tổ chức thế nào?**
-`js/core/` dùng chung (`api.js` gọi API và quản lý đăng nhập, `ui.js` dựng thẻ sản phẩm / escape, `cart-store.js`, `order-store.js`, `layout.js` nạp phần dùng chung, `vn-address.js`), `js/customer/` mỗi trang một file, `js/admin/` cho khu nội bộ. Phần giao diện lặp (header, footer, sidebar) nằm ở `partials/` và được nạp bằng JS.
-
-**Q65. Trang gọi API thế nào, có xử lý hết hạn token không?**
-Một hàm `sendRequest` trong `api.js`. Gặp **401**, gọi `refreshTokens()`; nhiều request cùng gặp 401 chỉ **dùng chung một lần làm mới** (`refreshInProgress`), tránh gọi `/auth/refresh` nhiều lần, vì refresh token xoay vòng chỉ dùng một lần. Làm mới được thì gửi lại request, không được thì xoá phiên và về trang đăng nhập.
-
-**Q66. Vì sao phải dùng chung một lần làm mới?**
-Nếu năm request cùng nhận 401 và mỗi cái gọi refresh, cái đầu thành công làm token cũ mất hiệu lực, bốn cái sau thất bại và đẩy khách ra đăng nhập lại. Dùng chung một Promise tránh lỗi này.
-
-**Q67. Token lưu ở đâu, có an toàn không?**
-Lưu ở `localStorage` (khoá `poy_...`). Ưu: đơn giản, dùng được qua nhiều tab, không bị CSRF vì không phải cookie. Nhược: **mã JavaScript chèn vào được (XSS) sẽ đọc được token**. Giảm rủi ro bằng cách escape mọi dữ liệu người dùng đưa vào giao diện (Q70), access token ngắn (30 phút), refresh token xoay vòng và thu hồi được. Phương án an toàn hơn: refresh token trong cookie `HttpOnly` + `SameSite`; đây là hướng cải thiện.
-
-**Q68. Nếu `localStorage` bị chặn (chế độ riêng tư)?**
-Mã bọc truy cập trong `try/catch` và bỏ qua lỗi; trang vẫn dùng được nhưng không nhớ trạng thái.
-
-**Q69. Giỏ hàng lưu ở đâu?**
-Trên **server theo tài khoản** (bảng `carts`, `cart_items`), nên đăng nhập máy khác vẫn thấy. Backend khoá giỏ khi sửa để thao tác đồng thời không làm hỏng. Sản phẩm đã xem gần đây (tối đa 10) lưu ở trình duyệt vì không cần đồng bộ.
-
-### C2. Bảo mật giao diện
-
-**Q70. Chống XSS thế nào?**
-Mọi dữ liệu người dùng đưa vào HTML đều qua `escapeHtml` (thay `& < > " '`). Có kịch bản kiểm thử trình duyệt kiểm tra an toàn trước chèn mã độc. Backend cũng không tin dữ liệu đầu vào (kiểm tra bằng `jakarta.validation`).
-
-**Q71. Ẩn nút theo vai trò ở giao diện có đủ bảo mật không?**
-Không, đó chỉ là tiện dụng. Quyền thật được kiểm ở **backend trên mọi request**; ai gọi thẳng API mà không có quyền đều bị 403.
-
-**Q72. Frontend có thấy khoá bí mật nào không?**
-Không. Khoá Stripe bí mật, khoá webhook, JWT secret, khoá AI đều chỉ ở backend. Trình duyệt **không gọi thẳng AI Service**, mọi request đi qua backend.
-
-**Q73. Thanh toán thẻ có để lộ số thẻ cho cửa hàng không?**
-Không: khách được đưa sang **trang Stripe Checkout**, cửa hàng không bao giờ thấy số thẻ. Stripe chỉ đưa khách về địa chỉ thuộc nguồn được phép.
-
-### C3. Trải nghiệm và hiệu năng
-
-**Q74. Giao diện có responsive không?**
-Có: bố cục kiểm thử ở nhiều kích thước màn hình; trên điện thoại menu tài khoản là hàng tab cuộn ngang, danh mục là ngăn kéo, thư viện ảnh vuốt được.
-
-**Q75. Chatbot hiển thị chữ hiện dần bằng gì?**
-`fetch` đọc luồng **Server-Sent Events** từ `POST /api/v1/chat/stream`: sự kiện `session`, nhiều `delta` / `status`, cuối là `done`. AI hỏng thì widget tự trả lời theo từ khoá.
-
-**Q76. Làm sao gợi ý mua kèm / tương tự hiện nhanh mà không làm chậm trang?**
-Khu gợi ý ở trang chủ chỉ gọi API khi sắp vào màn hình; lỗi hoặc rỗng thì **ẩn cả khu** thay vì hiện khung trống. Backend chỉ chờ AI tối đa 3 giây rồi trả danh sách dự phòng.
-
-**Q77. SEO được xử lý thế nào cho trang chỉ có JavaScript?**
-Có `robots.txt`, `sitemap.xml` (nginx chuyển tới backend `/api/v1/seo/...`) và thẻ SEO / JSON-LD cho trang sản phẩm. Hạn chế: trang dựng ở client nên công cụ tìm kiếm không chạy JS sẽ thấy ít hơn so với dựng phía server.
-
-**Q78. Có hỗ trợ giảm chuyển động không?**
-Có: màn hình mở đầu hiệu ứng không hiện khi hệ điều hành bật "giảm chuyển động" (`prefers-reduced-motion`) và có nút Bỏ qua.
-
-**Q79. Có kiểm thử giao diện không?**
-Có kịch bản chạy trên trình duyệt Edge không giao diện (điều khiển qua Chrome DevTools Protocol) cho trang khách, giỏ hàng, thanh toán (kể cả thẻ quốc tế với một Stripe giả chạy cục bộ), từng trang quản trị, bố cục nhiều kích thước và an toàn chèn mã độc. Chưa dùng framework chuẩn như Playwright; nên thừa nhận.
-
-**Q80. Trang so sánh sản phẩm hoạt động ra sao?**
-Chọn tối đa 4 sản phẩm **cùng danh mục**, một bảng hiện giá (đánh dấu rẻ nhất), thương hiệu, đánh giá, bảo hành, tồn kho và từng thông số, tô nổi dòng khác nhau, có chế độ chỉ hiện điểm khác nhau. Giới hạn cùng danh mục để so sánh có nghĩa.
+**Nói đời thường**
+Nhân viên là người đứng quầy ở một cửa hàng cụ thể. Họ nhận đơn mới, kiểm tiền đã về chưa, xác nhận để giữ hàng, giao đi, ghi "đã giao". Họ nhập hàng vào kho, xử lý bảo hành, trả lời câu hỏi và tin nhắn của khách. Họ chỉ làm việc trong cửa hàng của mình và không xem được số tiền doanh thu toàn cửa hàng. Mỗi đơn họ chốt xong được 1% hoa hồng.
 
 ---
 
-## D. Câu hỏi về Cơ sở dữ liệu
+### B3. BRANCH_MANAGER (quản lý chi nhánh)
 
-### D1. Thiết kế
+**Nói kỹ thuật**
+- *Nguồn gốc:* ADMIN tuyển hoặc nâng từ STAFF; tối đa **một** quản lý mỗi chi nhánh.
+- *Được làm:* **mọi việc của STAFF** trong chi nhánh mình, thêm:
+  1. **Doanh thu và báo cáo chi nhánh mình** (theo ngày, danh mục, phương thức thanh toán, nhân viên kèm hoa hồng, top sản phẩm, combo; giá vốn, lợi nhuận gộp, biên lợi nhuận), xuất Excel, báo cáo hàng nhập kho.
+  2. **Quản lý nhân viên chi nhánh mình:** tuyển STAFF (`ROLE_NOT_ASSIGNABLE` nếu cố tuyển vai trò khác), sửa hồ sơ, cho nghỉ (thu hồi phiên).
+  3. Dashboard số liệu chi nhánh.
+- *Không được làm:* tuyển quản lý hoặc ADMIN, đổi vai trò, khoá tài khoản (việc của ADMIN); xem chi nhánh khác; sửa sản phẩm, giá, khuyến mãi.
+- *Phân biệt với STAFF:* báo cáo xác định bằng **vai trò**, không bằng nhãn chức danh; STAFF gọi API báo cáo bị 403.
 
-**Q81. Vì sao chọn PostgreSQL?**
-Giao dịch ACID, khoá hàng (`FOR UPDATE`), ràng buộc `CHECK`, `JSONB`, truy vấn `ON CONFLICT`, và tiện ích mở rộng **pgvector** để lưu embedding cho RAG ngay trong cùng một database, không cần vector database riêng.
-
-**Q82. Cơ sở dữ liệu có bao nhiêu bảng, chia nhóm thế nào?**
-`techshopping.sql` tạo 73 bảng; cộng migration thành 78 bảng nghiệp vụ và 4 view. Nhóm: người dùng và vai trò, sản phẩm (danh mục, thương hiệu, phiên bản, ảnh, thông số, bộ lọc, nhu cầu), giỏ hàng, đơn hàng và lịch sử trạng thái, thanh toán / trả góp / chuyển khoản, chi nhánh - nhân viên - tồn kho - nhập hàng - chuyển kho, khuyến mãi - voucher - combo - điểm tích luỹ, hậu mãi, đánh giá, liên hệ, hành vi và chatbot (`user_interactions`, `recommendations`, `chat_*`, `kb_chunks`), nhật ký (`audit_logs`, `email_log`).
-
-**Q83. Sản phẩm và phiên bản thiết kế thế nào?**
-`products` giữ thông tin chung; `product_variants` là từng phiên bản (dung lượng, RAM, màu) có giá, tồn kho theo phiên bản; `product_images` có cột `color` (rỗng = ảnh chung); thông số ở `product_specifications` và bộ lọc ở `product_filter_values`. Sản phẩm chỉ khác RAM / bộ nhớ được **gộp một sản phẩm nhiều phiên bản**.
-
-**Q84. Vì sao tách `attributes / attribute_values / category_attributes` thay vì thêm cột cho từng thông số?**
-Mỗi danh mục có thông số khác nhau (điện thoại có chip, camera; laptop có CPU, card đồ hoạ). Thêm cột cho từng loại sẽ thừa nhiều cột NULL và phải sửa schema khi thêm danh mục. Mô hình thuộc tính động thêm danh mục / thông số mà không đổi bảng. Đánh đổi: truy vấn lọc phức tạp hơn một chút (nên có bảng `product_filter_values` đã chuẩn hoá để lọc nhanh).
-
-**Q85. Tồn kho lưu thế nào?**
-Bảng `inventory (store_id, variant_id, quantity)` khoá chính ghép, **mỗi chi nhánh có tồn riêng theo từng phiên bản**; mọi thay đổi ghi `stock_movements` (nhập, bán, hoàn, chuyển đi / đến) để truy vết.
-
-**Q86. Vì sao có `order_items` lưu cả tên, giá vào bảng mà không chỉ tham chiếu sản phẩm?**
-Để **đơn đã đặt giữ nguyên** thông tin tại thời điểm mua dù sau này đổi giá, đổi tên, hoặc xoá sản phẩm; hoá đơn và báo cáo không đổi theo thời gian. Giá vốn từng dòng cũng được chốt khi xác nhận.
-
-**Q87. Vì sao có `order_status_history`?**
-Truy vết mọi lần đổi trạng thái (ai, lúc nào) và là **điểm duy nhất** để phát email, nên không bỏ sót hay gửi trùng.
-
-**Q88. Quan hệ nhiều - nhiều được mô hình hoá thế nào?**
-Bảng trung gian: `user_roles`, `product_needs`, `promotion_products`, `voucher_categories`, `combo_items`, `employee_assignments`, `return_items`... Bảng trung gian có khoá chính ghép hoặc ràng buộc `UNIQUE` để không trùng.
-
-**Q89. Dữ liệu có chuẩn hoá đến dạng nào?**
-Chủ yếu 3NF. Có **phi chuẩn hoá có chủ đích**: tên / giá trong `order_items`, tổng chi tiêu và điểm trên hồ sơ khách (`customer_profiles`), điểm đánh giá trung bình của sản phẩm. Lý do: giữ lịch sử bất biến và tránh tính lại từ đầu mỗi lần đọc; được cập nhật trong cùng giao dịch với thay đổi gốc.
-
-**Q90. Ràng buộc toàn vẹn ở mức database gồm những gì?**
-Khoá ngoại, `UNIQUE`, `NOT NULL` và nhiều `CHECK`: ví dụ `quantity > 0`, `unit_cost >= 0`, `status in (...)` cho phiếu nhập / chuyển kho / giao dịch ngân hàng, `from_store_id <> to_store_id`, `point_multiplier` từ 1 đến 5, loại hành vi ∈ {VIEW, CLICK, LIKE, ADD_TO_CART, PURCHASE}, và `num_nonnulls(warranty_request_id, maintenance_id, return_request_id) = 1` (ảnh hậu mãi gắn đúng một loại yêu cầu).
-
-**Q91. Vì sao đặt ràng buộc ở database mà không chỉ ở code?**
-Code có thể có lỗi hoặc có đường đi khác (script, migration, thao tác tay); `CHECK` và khoá ngoại là **lớp bảo vệ cuối cùng** bảo đảm dữ liệu không bao giờ sai, dù lỗi nằm ở đâu.
-
-**Q92. Xoá dữ liệu thế nào, có xoá mềm không?**
-Người dùng **xoá mềm** (giữ lịch sử đơn, đánh giá, nhật ký). Nhà cung cấp đã có phiếu không xoá được, chỉ ngừng hợp tác. Nhật ký thao tác chỉ thêm, không sửa / xoá.
-
-### D2. Truy vấn, chỉ mục, hiệu năng
-
-**Q93. Có chỉ mục nào, chọn theo tiêu chí gì?**
-`techshopping.sql` có khoảng 99 câu lệnh tạo chỉ mục. Chỉ mục đặt trên cột dùng để lọc / nối / sắp xếp thường xuyên (khoá ngoại, trạng thái đơn, ngày tạo, `user_interactions(user_id, product_id, interaction_type, timestamp)`, `recommendations(user_id, created_at)`), `UNIQUE` cho ràng buộc nghiệp vụ, **HNSW** cho vector, GIN cho `search_tsv` của `kb_chunks` và cho `to_tsvector` tên sản phẩm (tìm kiếm văn bản).
-
-**Q94. Chỉ mục có cái giá gì?**
-Tăng tốc đọc nhưng làm chậm ghi và tốn dung lượng, nên chỉ tạo chỉ mục phục vụ truy vấn thật.
-
-**Q95. pgvector dùng thế nào, HNSW là gì?**
-Bảng `kb_chunks` có cột `embedding vector(384)`; tìm bằng khoảng cách cosine `<=>`. **HNSW** là chỉ mục đồ thị phân tầng cho tìm láng giềng gần đúng, nhanh hơn quét toàn bộ.
-
-**Q96. Tìm kiếm văn bản tiếng Việt xử lý ra sao?**
-Cột `search_tsv` cho full-text search PostgreSQL: bỏ dấu (`unaccent`), trọng số tên sản phẩm cao hơn nội dung, bỏ từ dừng, khớp tiền tố. Dùng cho tìm kiếm từ khoá; phần hiểu nghĩa do vector đảm nhiệm (phần AI).
-
-**Q97. Báo cáo doanh thu có nặng không, tối ưu thế nào?**
-Truy vấn tổng hợp theo chi nhánh / ngày / danh mục / phương thức thanh toán / nhân viên, kết quả cache ở Redis (`report`) và tự xoá khi dữ liệu đổi; dữ liệu theo chi nhánh được giới hạn ở service nên quản lý chỉ tính chi nhánh mình.
-
-**Q98. Vấn đề N+1 truy vấn xử lý thế nào?**
-Một số repository dùng `join fetch` / `@EntityGraph` (ví dụ nhóm hậu mãi) và truy vấn có chọn lọc cho danh sách, DTO phẳng cho báo cáo, và `open-in-view: false` để lazy-loading không lén chạy ngoài giao dịch (lỗi sẽ lộ sớm trong test).
-
-### D3. Dữ liệu, vận hành
-
-**Q99. Dữ liệu sản phẩm lấy từ đâu?**
-Crawl từ Thế Giới Di Động (`Raw_data/`), làm sạch rồi nạp; mã sản phẩm dạng `TGDD-<id nguồn>` nên **nạp lại chỉ cập nhật**, không nhân đôi. Các sản phẩm chỉ khác RAM / bộ nhớ được gộp thành một sản phẩm nhiều phiên bản; danh mục cào theo trang chi tiết có đủ tổ hợp phiên bản × màu và ảnh riêng theo màu.
-
-**Q100. Có vấn đề pháp lý khi crawl không?**
-Đây là dữ liệu dùng cho đồ án học tập, không thương mại. Nên nói rõ mục đích học thuật, không phân phối lại, và nếu triển khai thật phải thay bằng dữ liệu của chính cửa hàng hoặc có thoả thuận. Trả lời trung thực, đừng né.
-
-**Q101. Dữ liệu mẫu thật hay giả?**
-Catalogue sản phẩm là **thật** (crawl). Khách, đơn hàng, đánh giá, hành vi là **dữ liệu mẫu / mô phỏng** (email `@example.test`, 2.400 khách và ~3.000 đơn 05–10/2026, mật khẩu chung `SampleOnly123!` chỉ dùng demo). Backend không gửi email tới địa chỉ thử nghiệm. Vì vậy mọi con số kinh doanh chỉ là minh hoạ.
-
-**Q102. Backup và phục hồi?**
-Dữ liệu ở volume Docker của PostgreSQL. Chưa có quy trình sao lưu tự động trong dự án; khi triển khai thật cần `pg_dump` định kỳ hoặc sao lưu volume + kiểm tra khôi phục. Nên thừa nhận đây là phần chưa làm.
-
-**Q103. Giao dịch (transaction) dùng ở đâu, mức cô lập nào?**
-`@Transactional` ở tầng service cho các thao tác nhiều bước (đặt đơn, xác nhận, huỷ, trả hàng, hoàn tất phiếu nhập, chuyển kho). Mức cô lập mặc định của PostgreSQL (READ COMMITTED), kết hợp khoá hàng tường minh (`FOR UPDATE`) ở chỗ tranh chấp thay vì nâng mức cô lập.
-
-**Q104. Vì sao dùng READ COMMITTED mà không SERIALIZABLE?**
-SERIALIZABLE đúng nhất nhưng dễ báo lỗi tuần tự hoá và phải thử lại, giảm thông lượng. Chỉ vài điểm tranh chấp thật (tồn kho, giỏ, lượt voucher) nên khoá đúng chỗ đủ an toàn và rẻ hơn.
+**Nói đời thường**
+Quản lý là "cửa hàng trưởng": làm được mọi việc nhân viên làm, và còn xem được cửa hàng bán được bao nhiêu, lời bao nhiêu, nhân viên nào chốt nhiều đơn. Họ được tuyển và cho thôi việc nhân viên của cửa hàng mình, nhưng không quyết định giá bán hay khuyến mãi (việc của công ty).
 
 ---
 
-## E. Câu hỏi tổng hợp, "khó chịu"
+### B4. ADMIN (quản trị viên)
 
-**Q105. Điểm yếu lớn nhất của phần backend / frontend / database?**
-(1) Token lưu `localStorage` (rủi ro XSS) thay vì cookie `HttpOnly`; (2) không có Flyway nên migration chạy tay; (3) chưa có kiểm thử tải và quy trình sao lưu; (4) frontend thuần JS lặp mã và dựng ở client; (5) Redis chết thì làm mới token lỗi; (6) dữ liệu khách, đơn là mẫu, chưa có người dùng thật.
+**Nói kỹ thuật**
+- *Nguồn gốc:* tài khoản khởi tạo từ `.env` (`ADMIN_USERNAME`, `ADMIN_PASSWORD`) hoặc ADMIN khác tạo (gõ lại tên đăng nhập để xác nhận, mật khẩu tạm ngẫu nhiên hiện một lần). Hệ thống không cho tắt, xoá hoặc hạ **ADMIN cuối cùng** (`LAST_ADMIN`).
+- *Với đơn, trả góp, hậu mãi, liên hệ:* chỉ **xem và điều phối** (đổi chi nhánh xử lý đơn `PENDING`, chi nhánh mới phải đang mở). Mọi thao tác xử lý khác bị `ADMIN_READ_ONLY` kể cả khi tài khoản đó có thêm quyền STAFF. Lý do: tách người quản trị khỏi việc chạm vào tiền và hàng.
+- *Quản trị danh mục và giá:* sản phẩm (phiên bản, thông số, ảnh, nhập Excel kiểm trước toàn file), danh mục, thương hiệu; khuyến mãi, voucher, combo; phí giao theo tỉnh; hạng thành viên (ngưỡng, hệ số); điều kiện và bảng phí của đối tác trả góp.
+- *Quản trị tổ chức:* chi nhánh, nhân viên (mọi chi nhánh), người dùng (lọc, khoá, đổi vai trò STAFF ↔ BRANCH_MANAGER, xoá mềm, tạo ADMIN), nhà cung cấp, đánh giá (ẩn / hiện kèm lý do).
+- *Kho:* xem mọi chi nhánh, nhập kho và chuyển kho ở mọi chi nhánh.
+- *Tài chính:* báo cáo toàn hệ thống, insights chiến lược, xuất Excel; **đối soát chuyển khoản** (gán giao dịch lạ vào đơn hoặc bỏ qua có lý do), giả lập "ngân hàng báo tiền" ở chế độ trình diễn.
+- *Giám sát:* **nhật ký thao tác** (`audit_logs`, chỉ ADMIN xem, chỉ thêm), trang Gợi ý sản phẩm (đánh giá mô hình), Lịch sử chatbot.
+- *Thu hồi phiên:* đổi vai trò, chuyển chi nhánh, cho nghỉ, khoá đều xoá refresh token của người đó trong Redis.
 
-**Q106. Nếu tăng lên 100.000 khách thì chỗ nào nghẽn trước?**
-Tồn kho (khoá hàng khi xác nhận đơn) và các báo cáo tổng hợp; hướng xử lý: giữ khoá ngắn, thêm chỉ mục / bảng tổng hợp cho báo cáo, đọc từ bản sao (replica), chạy nhiều bản backend sau nginx (phiên stateless và Redis dùng chung nên mở rộng ngang được), tách tác vụ gửi email sang hàng đợi.
-
-**Q107. Hệ thống đã sẵn sàng chạy thật chưa?**
-Chức năng đầy đủ và được kiểm thử, nhưng để chạy thật cần: đổi mọi khoá mặc định (`AI_INTERNAL_KEY`, mật khẩu mẫu), xoá dữ liệu mẫu và mô phỏng, cấu hình HTTPS, SMTP thật, sao lưu, giám sát, và kết nối cổng thanh toán / đối tác trả góp thật.
-
-**Q108. Đóng góp riêng của em là gì?**
-Hệ thống bán lẻ nhiều chi nhánh hoàn chỉnh (đơn, kho đa chi nhánh, nhập hàng, chuyển kho, giá vốn, trả góp, hậu mãi, hạng thành viên, voucher, combo), phân quyền bốn vai trò kiểm ở backend theo dữ liệu, thanh toán nhiều hình thức có đối soát, nhật ký thao tác, cache có phiên bản, 903 test; cùng phần AI (khuyến nghị + chatbot) tích hợp an toàn.
-
-**Q109. Một câu tóm tắt cho hội đồng?**
-"Hệ thống là nền tảng bán lẻ thiết bị công nghệ nhiều chi nhánh: backend Spring Boot phân quyền bốn vai trò kiểm ở mọi request, JWT ngắn hạn kèm refresh token xoay vòng, tồn kho an toàn trước tranh chấp nhờ khoá hàng có thứ tự, thanh toán nhiều hình thức có đối soát tự động; dữ liệu trên PostgreSQL với ràng buộc ở mức database; giao diện thuần HTML/CSS/JS qua nginx; toàn bộ đóng gói bằng Docker Compose và có 903 test tự động."
+**Nói đời thường**
+Quản trị viên là "ban giám đốc": đưa hàng lên kệ, đặt giá, phát khuyến mãi, mở chi nhánh, tuyển và nâng chức nhân sự, xem toàn bộ báo cáo, soi lại ai đã làm gì trong cuốn nhật ký. Nhưng để người điều hành không đồng thời đụng vào tiền và hàng của từng đơn, quản trị viên chỉ xem và điều phối đơn (ví dụ chuyển đơn sang cửa hàng còn hàng); việc xác nhận, giao, thu tiền là của nhân viên cửa hàng.
 
 ---
 
-## F. Bảng tra nhanh
+## C. Các nghiệp vụ lõi và luồng hoạt động
 
-| Chủ đề | Giá trị | Ghi chú |
+> C1–C17 là 17 nhóm nghiệp vụ; mục **C20** (cuối phần C) tách chúng thành 62 nghiệp vụ con, mỗi việc có hai cách nói.
+
+### C0. Bản đồ nghiệp vụ
+
+| # | Nghiệp vụ | Ai tham gia | Bảng / lớp chính (để tra mã) |
+|---|---|---|---|
+| C1 | Tài khoản, đăng ký, đăng nhập, quên mật khẩu | Khách, nhân sự | `users`, `PasswordResetService`, Redis |
+| C2 | Danh mục sản phẩm: xem, lọc, tìm, so sánh, yêu thích, đã xem | Khách, ADMIN (nhập liệu) | `products`, `product_variants`, `product_images`, `ProductFilterSpecifications` |
+| C3 | Giá và ưu đãi: khuyến mãi, combo, voucher, điểm, phí giao | ADMIN cấu hình, khách hưởng | khuyến mãi, combo, voucher, phí giao theo tỉnh |
+| C4 | Giỏ hàng | Khách | `carts`, `cart_items` |
+| C5 | Đặt hàng và chọn chi nhánh xử lý | Khách | `OrderServiceImpl`, `NearestStoreResolver` |
+| C6 | Thanh toán: COD, VietQR, thẻ Stripe, trả góp, hoàn tiền | Khách, nhân viên, ngân hàng, đối tác | `payments`, `OrderPaymentLifecycle`, `BankTransactionServiceImpl`, `CardPaymentServiceImpl`, `InstallmentDecisionServiceImpl` |
+| C7 | Vòng đời đơn: xác nhận, giao, huỷ | Nhân viên, quản lý chi nhánh, ADMIN (xem, điều phối) | `AdminOrderServiceImpl`, `OrderStockLifecycle`, `order_status_history` |
+| C8 | Tồn kho, nhập hàng, chuyển kho, giá vốn | Nhân viên, quản lý, ADMIN | tồn kho, sổ kho, `StockImportService` |
+| C9 | Hậu mãi: bảo hành, bảo trì, trả hàng | Khách, nhân viên | `AfterSalesServiceImpl`, phiếu bảo hành |
+| C10 | Điểm tích luỹ và hạng thành viên | Khách, ADMIN cấu hình | điểm, hạng thành viên |
+| C11 | Đánh giá, hỏi đáp, liên hệ | Khách, nhân viên, ADMIN | đánh giá, hỏi đáp, `contact_requests` |
+| C12 | Email và thông báo nội bộ | Hệ thống | `email_log`, sự kiện đơn, thông báo |
+| C13 | Khuyến nghị và trợ lý AI | Khách, ADMIN theo dõi | `AI_Service`, bảng hành vi, pgvector |
+| C14 | Nhân sự, phân công, phân quyền | ADMIN, quản lý chi nhánh | `employee_assignments`, `StoreAccessGuard` |
+| C15 | Báo cáo, hoa hồng, dashboard, nhật ký, đối soát | ADMIN, quản lý | `ReportServiceImpl`, `SalesRecorder`, `AuditLogFilter` |
+| C16 | Quản trị danh mục và cấu hình (ADMIN) | ADMIN | sản phẩm, khuyến mãi, phí giao, hạng |
+| C17 | Việc chạy nền, cache, bảo mật chung | Hệ thống | `StockAlertJob`, `WishlistPriceAlertJob`, Redis |
+
+Bốn vai trò dùng xuyên suốt: `CUSTOMER` (khách), `STAFF` (nhân viên chi nhánh), `BRANCH_MANAGER` (quản lý chi nhánh), `ADMIN` (quản trị; với đơn, trả góp, hậu mãi chỉ **xem và điều phối**).
+
+---
+
+### C1. Tài khoản, đăng ký, đăng nhập, quên mật khẩu
+
+**Nói kỹ thuật**
+1. *Đăng ký:* `POST /auth/register` → chuẩn hoá email, kiểm trùng, băm mật khẩu, tạo `users` vai trò `CUSTOMER`. Đăng ký và làm mới token bị giới hạn tốc độ theo IP (Redis).
+2. *Đăng nhập:* `POST /auth/login` → kiểm khoá đăng nhập (Redis đếm lần sai; sai 5 lần trong 15 phút thì khoá 15 phút) → trả **access token JWT 30 phút (HS256)** và **refresh token 7 ngày**; refresh token chỉ lưu **bản băm SHA-256 trong Redis**, dùng một lần (`GETDEL`).
+3. *Mỗi request sau:* bộ lọc bảo mật giải token rồi **đọc vai trò và chi nhánh từ database** (không tin vai trò trong token) nên khoá tài khoản hoặc đổi quyền có hiệu lực ngay. Hết hạn thì giao diện gọi `POST /auth/refresh`.
+4. *Google:* trình duyệt gửi ID token → backend xác minh chữ ký RS256, issuer, audience, hạn → chỉ khi email do Google **đã xác minh** mới gắn vào tài khoản cùng email hoặc tạo tài khoản khách mới. Nhân sự không dùng Google.
+5. *Quên mật khẩu:* nhập email → tạo token ngẫu nhiên, lưu **bản băm** trong Redis hạn 30 phút, gửi mail ở luồng riêng → đặt lại xong thì **kết thúc mọi phiên**. Hàm yêu cầu luôn trả về như nhau dù email có tồn tại hay không (chống dò tài khoản); lý do bỏ qua (không có email, bị khoá, tài khoản nhân sự, vượt giới hạn mỗi giờ) chỉ ghi vào nhật ký email. Chỉ tài khoản **khách** tự đặt lại được.
+6. *Hồ sơ:* `GET/PUT /users/me`, `/users/me/profile`, đổi mật khẩu `PUT /users/me/password`, ảnh đại diện `POST /uploads/avatar` (Cloudinary nếu có khoá, không thì lưu trên máy chủ; ảnh cũ bị xoá khi đổi), địa chỉ mặc định lưu trong `customer_profiles`.
+
+**Nói đời thường**
+Khách tự lập tài khoản bằng email, hoặc bấm "Đăng nhập bằng Google" cho nhanh. Giống làm thẻ khách hàng ở cửa hàng: có thẻ thì cửa hàng nhớ giỏ hàng và đơn của mình. Gõ sai mật khẩu quá nhiều lần thì hệ thống tạm "khoá cửa" vài phút để kẻ gian không dò mật khẩu. Quên mật khẩu thì cửa hàng gửi một đường link vào email, link chỉ có hiệu lực nửa tiếng và chỉ dùng một lần; đổi xong thì mọi thiết bị đang đăng nhập đều bị đăng xuất. Nhân viên không tự lập tài khoản: quản lý cấp tài khoản với mật khẩu tạm, lần đầu đăng nhập phải đổi ngay.
+
+**Điểm cần nói thẳng:** đăng ký thường **không bắt xác minh email**; nếu Redis chết thì làm mới token và khoá đăng nhập hỏng (khách phải đăng nhập lại khi token hết hạn).
+
+---
+
+### C2. Danh mục sản phẩm: xem, lọc, tìm, so sánh, yêu thích
+
+**Nói kỹ thuật**
+- **Mô hình dữ liệu:** *sản phẩm* (tên, thương hiệu, danh mục, mô tả, thông số) có nhiều *phiên bản* (dung lượng / RAM / màu); **giá, tồn kho, giá vốn nằm ở phiên bản**. Ảnh có thể gắn theo màu (`product_images.color`, rỗng là ảnh chung).
+- **Duyệt và lọc:** tab danh mục, lọc thương hiệu, khoảng giá, từ khoá, phân trang; lọc thông số theo danh mục (RAM, chip, pin, CPU, card đồ hoạ…) từ bảng thuộc tính; lọc theo nhu cầu (gaming, học tập – văn phòng, đồ hoạ…). Tìm kiếm là **tìm văn bản của database**, không phải tìm ngữ nghĩa.
+- **Giá hiển thị:** server lấy giá thấp hơn giữa giá giảm thủ công và giá khuyến mãi đang chạy. Chi tiết sản phẩm, danh mục, thương hiệu, báo cáo được **cache Redis** và tự xoá khi dữ liệu đổi; **tồn kho luôn đọc mới**.
+- **Còn hàng hay không:** hết hàng ở mọi chi nhánh đang mở thì hiện "Hết hàng", không đặt được.
+- **So sánh:** tối đa 4 sản phẩm cùng danh mục; bảng giá, thương hiệu, đánh giá, bảo hành, tồn kho, thông số; tô nổi dòng khác nhau.
+- **Yêu thích:** lưu sản phẩm cùng **mốc giá** lúc thả tim (email báo giảm giá ở C17).
+- **Đã xem:** lưu **trên trình duyệt**, tối đa 10, không đồng bộ giữa máy; riêng hành vi xem / bấm gửi về server (khi đã đăng nhập) để phục vụ khuyến nghị (C13).
+- **SEO:** `robots.txt`, sitemap, thẻ SEO và JSON-LD cho trang sản phẩm; trang nội dung chính sách nạp sẵn.
+
+**Nói đời thường**
+Giống đi dạo trong siêu thị điện máy: khách lọc theo hãng, tầm giá, cấu hình, hoặc theo nhu cầu ("máy chơi game", "máy văn phòng"). Mỗi máy có nhiều lựa chọn (bản 128GB, 256GB, màu đen, màu trắng), mỗi lựa chọn có giá và số hàng riêng. Muốn cân nhắc thì "bỏ vào cân" tối đa 4 máy cùng loại để xem hơn kém chỗ nào. Thích món nào thì thả tim để lưu lại, món đó giảm giá thì cửa hàng báo qua email. Máy nào hết hàng ở mọi cửa hàng thì ghi "Hết hàng".
+
+**Điểm cần nói thẳng:** lọc thông số phụ thuộc dữ liệu được nhập đủ; sản phẩm thiếu thông số sẽ không hiện khi lọc.
+
+---
+
+### C3. Giá và ưu đãi: khuyến mãi, combo, voucher, điểm, phí giao
+
+**Nói kỹ thuật**
+- **Nguyên tắc:** giá do **server** quyết định, request đặt hàng không mang giá. Thứ tự giảm cố định: **khuyến mãi sản phẩm → combo → voucher → điểm**, rồi cộng phí giao (phí giao không bị giảm, không tính điểm).
+- **Khuyến mãi:** chương trình có thời gian, giảm % hoặc số tiền, có mức riêng từng sản phẩm; lấy **giá thấp hơn** giữa giảm thủ công và khuyến mãi, không cộng dồn nhiều lớp.
+- **Combo:** một sản phẩm chính + các món kèm, mỗi món một mức giảm, có thời hạn, bật / tạm dừng. Giỏ đủ món thì tự giảm (kể cả thêm riêng lẻ); bỏ món chính thì món kèm về giá thường; mỗi sản phẩm chính cho giảm một món kèm cùng loại. Khi đặt đơn, phần giảm chia vào từng dòng (`comboDiscount`).
+- **Voucher:** kiểm ở backend: còn hiệu lực, đơn tối thiểu, phạm vi (toàn bộ / theo danh mục), tổng lượt, **lượt mỗi khách**; giảm % có mức giảm tối đa; tính trên giá đã khuyến mãi. `applyToOrder` **khoá dòng voucher** (`SELECT … FOR UPDATE`) nên hai người đặt cùng lúc với lượt cuối sẽ xếp hàng. Voucher đã từng có đơn dùng thì **khoá và không xoá được**.
+- **Điểm:** 1 điểm = 1.000đ, dùng tối đa 10% giá trị hàng (tính sau voucher).
+- **Phí giao:** mặc định **30.000đ** cho mọi đơn giao tận nhà; ADMIN đặt riêng từng tỉnh / thành (0đ = miễn phí); nhận tại cửa hàng miễn phí. Trang thanh toán làm mới phí khi chọn tỉnh, server tính lại lúc đặt; đơn đã đặt giữ nguyên phí.
+- **Đã đặt thì chốt:** đơn lưu giá, giảm giá, phí giao lúc đặt; đổi khuyến mãi sau đó không đổi đơn cũ.
+
+**Nói đời thường**
+Cửa hàng có bốn loại "giảm": giảm theo đợt khuyến mãi, giảm khi mua combo (mua máy kèm ốp lưng, tai nghe thì rẻ hơn), mã voucher, và điểm thưởng. Hệ thống tự tính từ trên xuống dưới theo một thứ tự cố định để cùng một giỏ hàng luôn ra cùng một số tiền. Tiền ship tính riêng, mặc định 30.000đ, nhận tại cửa hàng thì khỏi tốn ship. Khách không sửa được giá bằng cách chỉnh trang web vì giá do cửa hàng tính. Mua rồi thì giá giữ nguyên, hôm sau cửa hàng có đổi giá cũng không ảnh hưởng.
+
+---
+
+### C4. Giỏ hàng
+
+**Nói kỹ thuật**
+`GET/DELETE /cart`, `POST /cart/items`, `PUT/DELETE /cart/items/{variantId}`. Giỏ **lưu trên server theo tài khoản** (`carts`, `cart_items`, theo mã phiên bản), cần đăng nhập. Mỗi lần xem giỏ, server tính lại giá, khuyến mãi, combo; dòng ngừng bán / hết hàng bị đánh dấu. Thông tin nhận hàng (giao tận nhà hoặc nhận tại cửa hàng) nhập trong một cửa sổ ngay ở giỏ. "Mua lại" ở lịch sử đơn thêm sản phẩm với **giá hiện tại** và báo món nào không còn bán.
+
+**Nói đời thường**
+Giỏ hàng như xe đẩy trong siêu thị nhưng cửa hàng giữ hộ: đăng nhập ở máy nào cũng thấy lại giỏ của mình. Cửa hàng luôn tính lại tiền theo giá mới nhất. Muốn mua lại đơn cũ thì bấm "Mua lại", món nào hết bán sẽ được báo.
+
+**Điểm cần nói thẳng:** khách vãng lai không có giỏ trên server.
+
+---
+
+### C5. Đặt hàng và chọn chi nhánh xử lý
+
+**Nói kỹ thuật**
+`POST /orders` chạy **một giao dịch**:
+1. nạp khách, kiểm hình thức thanh toán; kiểm kiểu nhận hàng (giao tận nhà cần địa chỉ, nhận tại cửa hàng cần chọn cửa hàng);
+2. **khoá giỏ** (`SELECT … FOR UPDATE`) và kiểm mọi dòng còn bán được (chống đặt trùng khi bấm hai lần);
+3. **chọn chi nhánh:** `NearestStoreResolver` chọn chi nhánh đang mở, **đủ hàng cho cả đơn**, khớp địa chỉ nhất (so khớp chữ quận / thành phố, không dùng bản đồ): quận + thành phố 3 điểm, quận 2, thành phố 1; hoà thì chọn nơi còn nhiều hàng hơn rồi mã nhỏ nhất. Đơn nhận tại cửa hàng thì khách chọn. Không chi nhánh nào đủ cả đơn thì từ chối `OUT_OF_STOCK`, **không tách đơn**;
+4. tạo đơn `PENDING`, chụp từng dòng vào `order_items` (giá lúc đặt), chụp thông tin người nhận;
+5. tính giảm (combo → voucher → điểm) + phí giao; kiểm điều kiện thanh toán (trả góp từ 3.000.000đ);
+6. lưu đơn, ghi lượt dùng voucher, điểm đã dùng, lịch sử trạng thái, bản ghi thanh toán / hồ sơ trả góp, hành vi `PURCHASE`, rồi **xoá giỏ**;
+7. sau khi commit: phát sự kiện gửi mail "đã đặt" ở luồng riêng.
+
+Một bước lỗi thì cả giao dịch lui lại; **đặt hàng không trừ kho** (chỉ kiểm đủ hàng). Thông tin hoá đơn công ty (tên, mã số thuế, địa chỉ) được ghi kèm nếu khách nhập.
+
+**Nói đời thường**
+Khi khách bấm "Đặt hàng", cửa hàng làm một loạt việc liền một mạch: kiểm giỏ, chọn cửa hàng gần địa chỉ và còn đủ hàng, tính tiền, ghi đơn, rồi dọn giỏ. Việc nào hỏng thì huỷ cả mẻ chứ không để đơn dở dang. Lúc đặt, hàng chưa bị lấy ra khỏi kho; chỉ khi nhân viên xác nhận mới giữ hàng thật, vì có khách đặt rồi không trả tiền, giữ hàng sớm thì hàng nằm không. Đổi lại, hiếm khi hai người cùng đặt chiếc cuối cùng thì người xác nhận sau sẽ được báo hết hàng.
+
+**Điểm cần nói thẳng:** "gần nhất" chỉ là khớp chữ quận / thành phố; đặt không giữ hàng; chưa có tác vụ tự huỷ đơn chuyển khoản / thẻ treo quá hạn (khách hoặc nhân viên huỷ tay).
+
+---
+
+### C6. Thanh toán
+
+Mỗi đơn có một khoản thanh toán chính (`payments`); trả góp có thêm hồ sơ trả góp. Bốn hình thức và phần huỷ / hoàn tiền:
+
+#### C6a. COD (trả khi nhận hàng)
+**Kỹ thuật:** khoản thanh toán `PENDING` khi đặt; nhân viên giao và thu tiền; khi đơn sang `DELIVERED` thì khoản chuyển `PAID` (ghi người xác nhận, giờ) và **tích điểm lúc này**. Phiếu giao hàng in ra có số tiền cần thu.
+**Đời thường:** khách nhận hàng rồi mới trả tiền cho người giao. Cửa hàng chỉ ghi "đã thu tiền" khi giao xong.
+
+#### C6b. Chuyển khoản VietQR
+**Kỹ thuật:** trang thanh toán hiện QR với nội dung = mã đơn (`DH` + 8 số), đếm ngược hạn, nút sao chép. Ngân hàng / dịch vụ trung gian gọi webhook (định dạng kiểu SePay, xác thực khoá bí mật): chỉ nhận tiền **vào**; trùng `externalId` thì bỏ qua (idempotent); sai số tài khoản nhận → `UNMATCHED`; đọc mã đơn trong nội dung → khoá đơn → kiểm đúng hình thức, đang chờ, **đúng số tiền** → khoản `PAID`, giao dịch `MATCHED`, mail "đã nhận thanh toán". Không khớp (thiếu / thừa tiền, sai nội dung, đơn đã huỷ) thì giữ ở trang **Đối soát** để ADMIN gán tay (có thể chấp nhận số tiền khác kèm lý do) hoặc bỏ qua (bắt buộc lý do). Tiền về **một** tài khoản công ty; doanh thu chi nhánh vẫn tính từ đơn đã giao. Chế độ trình diễn: tự xác nhận sau 1 phút và có ô giả lập tiền về (phải tắt khi chạy thật).
+**Đời thường:** khách quét mã QR, nội dung chuyển khoản là mã đơn. Khi ngân hàng báo "có tiền về với mã đơn này, đúng số tiền", đơn tự được ghi nhận đã trả. Trường hợp lạ (chuyển thiếu, ghi sai nội dung) thì cửa hàng không tự quyết mà để quản trị viên xem lại.
+
+#### C6c. Thẻ quốc tế (Stripe, chế độ thử)
+**Kỹ thuật:** đặt đơn xong → backend tạo phiên Stripe Checkout (VND, mã đơn) hoặc dùng lại phiên còn mở → khách sang trang Stripe (hệ thống không thấy số thẻ) → quay về trang cửa hàng (địa chỉ phải thuộc nguồn cho phép) → backend **hỏi lại Stripe** phiên đã trả chưa; có webhook (kiểm chữ ký, chống gửi lại sau 5 phút) thì xác nhận cả khi khách đóng trình duyệt. Chỉ ghi `PAID` khi đúng số tiền và đơn vị tiền. Đơn bị huỷ thì đóng phiên; tiền vẫn về thì chuyển `REFUND_PENDING`. Chỉ dùng **khoá thử** (thẻ 4242…); không có khoá thì hình thức bị ẩn.
+**Đời thường:** khách được chuyển sang cổng thanh toán của Stripe để nhập thẻ; cửa hàng không bao giờ thấy số thẻ. Cửa hàng không tin lời "đã thanh toán" từ trang quay về mà tự hỏi lại Stripe cho chắc. Phần này chỉ chạy thử, không trừ tiền thật.
+
+#### C6d. Trả góp 0%
+**Kỹ thuật:** đơn từ 3.000.000đ, kỳ hạn 3 / 6 / 9 / 12 (mỗi đối tác có khoảng giá trị đơn riêng); khách chọn đối tác: thẻ tín dụng (kèm ngân hàng phát hành) hoặc công ty tài chính (CCCD). Tạo hồ sơ `PENDING_APPROVAL` → gửi đối tác qua **cổng chung** → kết quả về bằng webhook: **duyệt** thì lúc đó chốt `feePercent`, `feeAmount`, `netAmount` (đổi bảng phí sau không ảnh hưởng hồ sơ đã chốt) và đơn coi như đã thanh toán, được phép xác nhận; **từ chối** thì khách nộp lại đối tác khác hoặc đổi cách trả → giao hàng xong, đối tác chuyển tiền, nhân viên ghi nhận `SETTLED`. Huỷ đơn: hồ sơ `CANCELLED` và rút khỏi đối tác; chỉ khi đã `SETTLED` mới phát sinh khoản phải hoàn. Đối tác là **mô phỏng** (trả lời thay chỉ khi bật chế độ trình diễn).
+**Đời thường:** khách chia nhỏ tiền trả mỗi tháng, không lãi. Công ty tài chính hoặc ngân hàng xét hồ sơ; được duyệt thì cửa hàng giao hàng, việc thu tiền hằng tháng của khách là việc của đối tác. Đổi lại, cửa hàng trả đối tác một khoản phí nên nhận về ít hơn giá trị đơn một chút.
+
+#### C6e. Huỷ thanh toán và hoàn tiền
+**Kỹ thuật:** đơn chuyển khoản / thẻ chưa trả có nút **Huỷ thanh toán**: đơn `CANCELLED`, trả lượt voucher, **đúng các sản phẩm của đơn quay lại giỏ**. Khoản đã trả mà huỷ thì `REFUND_PENDING`; nhân viên hoàn tiền **ngoài hệ thống** rồi bấm xác nhận (ghi người, giờ). Khách huỷ đơn chuyển khoản **đã trả** phải nhập tài khoản nhận hoàn (`REFUND_ACCOUNT_REQUIRED`; số tài khoản được che trong dữ liệu).
+**Đời thường:** khách đổi ý ở trang QR thì bấm "Huỷ thanh toán", sản phẩm tự quay lại giỏ. Tiền đã trả mà huỷ thì cửa hàng ghi "chờ hoàn" và nhân viên chuyển lại cho khách bằng tay.
+
+**Điểm cần nói thẳng:** hoàn tiền, ngân hàng, trả góp đều **mô phỏng / làm tay**, chưa nối dịch vụ thật.
+
+---
+
+### C7. Vòng đời đơn hàng
+
+**Nói kỹ thuật**
+Trạng thái: `PENDING → CONFIRMED → SHIPPING → DELIVERED`; `CANCELLED` từ `PENDING` hoặc `CONFIRMED`. `canMoveTo` chặn nhảy bước (`INVALID_ORDER_STATUS`). Mọi bước **khoá đơn** (`FOR UPDATE`) nên hai người cùng bấm sẽ xếp hàng, đi qua **một điểm ghi** `order_status_history` (ai, lúc nào) và phát sự kiện gửi email.
+- **→ CONFIRMED:** kiểm đã thanh toán (chuyển khoản / thẻ `PAID`) hoặc trả góp đã duyệt (`PAYMENT_REQUIRED`, `INSTALLMENT_NOT_APPROVED`); **chốt giá vốn** từng dòng; khoá tồn kho (sắp theo mã phiên bản) và **trừ kho**, ghi sổ kho `OUT`; thiếu hàng thì `INSUFFICIENT_STOCK`, đơn vẫn `PENDING`; có thể tạo cảnh báo sắp hết hàng.
+- **→ SHIPPING:** nhập mã vận đơn (chỉ để tra cứu, chưa nối đơn vị vận chuyển).
+- **→ DELIVERED:** ghi `deliveredAt`; COD thành `PAID` và tích điểm; **phát hành phiếu bảo hành**; **ghi doanh số và hoa hồng** cho người đã xác nhận.
+- **→ CANCELLED** (khách chỉ tự huỷ khi `PENDING`): hoàn kho đúng số đã trừ (dòng `RETURN`), xử lý khoản thanh toán (chờ → huỷ, đã trả → chờ hoàn), trả lượt voucher, hoàn điểm đã dùng (đơn đã trả thì trừ lại điểm đã tích và chi tiêu), mail "đã huỷ".
+- **ADMIN** chỉ xem và **đổi chi nhánh của đơn `PENDING`** (chi nhánh mới phải đang mở); mọi thao tác xử lý khác bị `ADMIN_READ_ONLY`. Nhân viên chỉ vào đơn chi nhánh mình (`StoreAccessGuard`).
+- In **hoá đơn** và **phiếu giao hàng** (COD có số tiền cần thu); khách xem tiến trình qua trang theo dõi công khai (mã ngẫu nhiên 64 ký tự trong email).
+
+**Nói đời thường**
+Đơn đi qua các chặng như một kiện hàng: *Mới đặt* → *Cửa hàng xác nhận* (đã giữ hàng trong kho) → *Đang giao* → *Đã giao*. Chỉ nhân viên của cửa hàng nhận đơn mới được "đẩy" đơn sang chặng kế tiếp, không ai nhảy cóc được. Mỗi chặng đều có ghi ai làm lúc nào, và khách nhận email báo từng bước. Đơn bị huỷ thì hàng về kho, mã giảm giá và điểm thưởng được trả lại khách. Quản trị viên không trực tiếp xử lý đơn mà chỉ nhìn tổng thể và chuyển đơn sang cửa hàng khác khi cửa hàng cũ hết hàng.
+
+**Điểm cần nói thẳng:** đơn `SHIPPING` quên chuyển sang `DELIVERED` thì chưa có doanh thu, bảo hành, hoa hồng và không có nhắc việc.
+
+---
+
+### C8. Tồn kho, nhập hàng, chuyển kho, giá vốn
+
+**Nói kỹ thuật**
+- **Tồn kho theo chi nhánh × phiên bản.** Mọi biến động ghi **sổ kho** (nhập, xuất theo đơn, hoàn lại, chuyển đi / chuyển đến, kèm mã đơn / phiếu, người làm); không có chỗ "gõ trực tiếp số tồn".
+- **Nhập hàng:** ADMIN quản lý nhà cung cấp (đã có phiếu thì chỉ "ngừng hợp tác", không xoá). Nhân viên lập **phiếu nhập** nhiều dòng (nhà cung cấp, phiên bản, số lượng, giá nhập). Phiếu **nháp** sửa / huỷ tự do; **hoàn tất** mới cộng tồn, ghi sổ kho và cập nhật **giá vốn bình quân gia quyền** = (tồn × giá vốn cũ + nhập × giá nhập) ÷ (tồn + nhập), tính trên tồn mọi chi nhánh. Khi đơn được xác nhận, giá vốn từng dòng được **chốt** để lợi nhuận không đổi về sau.
+- **Chuyển kho:** chi nhánh gửi lập phiếu (nháp chỉ chi nhánh gửi thấy) → **gửi** (tồn gửi giảm ngay, không đủ thì báo từng dòng thiếu) → chi nhánh nhận **xác nhận** (tồn nhận tăng); huỷ phiếu đang chuyển thì hàng về chi nhánh gửi; sổ kho ghi loại chuyển (không tính là hàng nhập nên giá vốn không méo). ADMIN làm được mọi bước.
+- **Nhập kho từ Excel** và **nhập sản phẩm từ Excel:** kiểm trước toàn bộ file, có lỗi thì **không ghi gì** (với nhập kho: xem lại `StockImportService` để khẳng định).
+- **Cảnh báo:** khi xác nhận đơn trừ kho, so tồn trước / sau và tạo thông báo nội bộ tới nhân viên chi nhánh; trang Tồn kho hiện sắp hết / hết hàng.
+- **Báo khi có hàng:** khách đăng ký ở phiên bản hết hàng ở mọi chi nhánh; tác vụ `StockAlertJob` chạy **mỗi 10 phút**, có hàng lại thì gửi **một** email.
+
+**Nói đời thường**
+Mỗi cửa hàng có kho riêng và một cuốn sổ ghi mọi lần hàng vào ra: nhập từ nhà cung cấp, bán ra, khách huỷ trả lại, chuyển sang cửa hàng khác. Không ai được tự sửa con số tồn mà không có chứng từ. Khi nhập hàng, cửa hàng tính giá vốn trung bình (10 cái giá 10 triệu cộng 10 cái giá 12 triệu thì giá vốn trung bình 11 triệu) để biết lời lỗ. Hàng chuyển giữa hai cửa hàng thì có phiếu: bên gửi xuất kho, bên nhận kiểm đủ rồi mới nhập kho; hàng đang trên đường không bán được ở đâu cả để khỏi bán trùng. Món nào hết hàng thì khách đăng ký "báo khi có hàng lại".
+
+**Điểm cần nói thẳng:** phiếu chuyển kho treo (bên nhận không bấm) chưa có nhắc quá hạn.
+
+---
+
+### C9. Hậu mãi: bảo hành, bảo trì, trả hàng
+
+**Nói kỹ thuật**
+- **Phiếu bảo hành** sinh khi đơn `DELIVERED`, theo số tháng bảo hành của sản phẩm, tính từ ngày giao. Khách gửi `POST /warranty-requests` chỉ khi còn hạn và với đơn của mình; kèm ảnh (`POST /uploads/service-images`).
+- **Bảo trì:** `POST /maintenance-requests`, có thể mất phí.
+- **Trả hàng hoàn tiền:** `POST /return-requests` trong **7 ngày kể từ `deliveredAt`** (quy tắc cứng). Nhân viên chi nhánh của đơn: **duyệt → nhận hàng (chọn từng món còn bán được mới cộng lại kho) → hoàn tiền**. Số hoàn là **đúng số khách đã trả** (sau voucher, điểm, combo); điểm đã dùng hoàn lại, điểm đã tích tương ứng bị trừ.
+- Khách theo dõi / huỷ ở trang Yêu cầu dịch vụ (`GET /service-requests/mine`, `POST /service-requests/{type}/{id}/cancel`). Nhân viên có ba hộp việc (bảo hành, bảo trì, đổi trả) với ghi chú xử lý và lý do từ chối. ADMIN chỉ xem.
+
+**Nói đời thường**
+Mua máy xong, cửa hàng cấp "phiếu bảo hành" có thời hạn. Máy lỗi trong thời hạn thì khách gửi yêu cầu kèm ảnh, nhân viên tiếp nhận và xử lý. Muốn trả máy thì trong 7 ngày kể từ lúc nhận; nhân viên kiểm hàng, món nào còn bán lại được thì nhập kho lại, rồi hoàn đúng số tiền khách thực sự đã trả (không phải giá niêm yết, vì khách có thể đã dùng mã giảm giá).
+
+**Điểm cần nói thẳng:** hoa hồng nhân viên đã ghi lúc giao **không tự bị trừ** khi đơn bị trả hàng.
+
+---
+
+### C10. Điểm tích luỹ và hạng thành viên
+
+**Nói kỹ thuật**
+- **Tích:** 1 điểm / 10.000đ tiền hàng **thực trả** (sau giảm, không tính phí giao) nhân hệ số hạng. Thời điểm tích: chuyển khoản được xác nhận, thẻ đã trả, trả góp được duyệt; **COD khi giao**.
+- **Dùng:** 1 điểm = 1.000đ, tối đa 10% giá trị hàng (sau voucher), chọn ở trang đặt hàng.
+- **Hạng:** Thành viên → Bạc 50 triệu → Vàng 150 triệu → Kim cương 300 triệu **tổng chi tiêu**; ADMIN chỉnh ngưỡng và hệ số, hạ ngưỡng thì khách đủ điều kiện được nâng ngay; **hạng đã đạt không bị hạ**.
+- **Huỷ / trả hàng:** hoàn điểm đã dùng; đơn đã trả tiền thì trừ lại điểm đã tích và chi tiêu đã cộng.
+- Giao diện: thẻ thành viên theo màu hạng, tiến độ lên hạng, tab "Hạng & điểm" với lịch sử điểm.
+
+**Nói đời thường**
+Mua càng nhiều, điểm càng nhiều, giống thẻ thành viên ở cửa hàng: cứ 10.000đ tích 1 điểm, hạng cao thì được nhân điểm. Điểm đổi lại thành tiền giảm giá khi mua tiếp (1 điểm = 1.000đ, nhưng chỉ giảm tối đa 10% giá trị hàng). Điểm chỉ tính trên số tiền khách thực trả để không ai "lách" bằng cách dùng điểm rồi lại tích điểm tiếp. Đã lên hạng thì giữ hạng, kể cả khi sau đó có đơn bị huỷ.
+
+---
+
+### C11. Đánh giá, hỏi đáp, liên hệ
+
+**Nói kỹ thuật**
+- **Đánh giá:** `POST /reviews` (1–5 sao, nhận xét, tối đa 5 ảnh, được viết nhiều đánh giá cho một sản phẩm); nhãn "Đã mua hàng" và "Phân loại hàng" **suy ra từ đơn đã giao** của chính người viết. Hiện ngay (không duyệt trước); nút **Hữu ích**, lọc theo sao / có ảnh. Điểm sản phẩm chỉ tính từ đánh giá thật, tính lại sau mỗi thay đổi. ADMIN **ẩn** đánh giá vi phạm kèm lý do (người viết thấy lý do) hoặc hiện lại (`PATCH /admin/reviews/{id}/visibility`).
+- **Hỏi đáp:** khách đã đăng nhập đặt câu hỏi (giới hạn mỗi ngày); câu hỏi chỉ hiện công khai **sau khi nhân viên trả lời**; nhân viên cũng ẩn được; có thông báo nội bộ khi có câu hỏi mới.
+- **Liên hệ:** `POST /contact-requests` (không cần đăng nhập), giới hạn số lần theo IP và email; nhân viên xử lý ở hộp "Liên hệ khách hàng" (ghi chú, lý do từ chối).
+
+**Nói đời thường**
+Khách đã mua máy mới được ghi nhận là "đã mua hàng" khi chấm sao và đăng ảnh thật. Ai còn nghi ngờ trước khi mua thì đặt câu hỏi, cửa hàng trả lời rồi mới hiện cho mọi người cùng xem. Muốn nhắn riêng cho cửa hàng thì dùng form liên hệ. Bài đánh giá có lời lẽ vi phạm thì quản trị viên ẩn đi và nói rõ lý do chứ không xoá lặng lẽ.
+
+---
+
+### C12. Email và thông báo nội bộ
+
+**Nói kỹ thuật**
+- **Email đơn hàng:** mọi đổi trạng thái đi qua một điểm ghi lịch sử, phát **sự kiện**; mail được dựng và gửi **sau khi giao dịch commit**, trên **luồng riêng** (đơn lui giao dịch thì không gửi, mail lỗi không làm hỏng đơn). Mỗi mail ghi `email_log` (đã gửi / thất bại / bỏ qua). Mốc: đã đặt, đã nhận thanh toán, đã xác nhận, đang giao / sẵn sàng tại cửa hàng, đã giao, đã huỷ. Mail chỉ chứa mã đơn, sản phẩm, tiền, nơi nhận mức phường / tỉnh hoặc tên cửa hàng, **không có số điện thoại hay địa chỉ chi tiết**. Giới hạn số mail mỗi địa chỉ mỗi giờ; không gửi tới địa chỉ thử nghiệm (`.test`, `.invalid`).
+- **Theo dõi đơn công khai:** liên kết trong mail có mã ngẫu nhiên 64 ký tự, chỉ hiện tiến trình và sản phẩm.
+- **Thông báo nội bộ (chuông):** gắn với chi nhánh hoặc nhóm chung, trạng thái **đã đọc riêng từng người**. Loại: đơn mới, đơn khách huỷ, hàng sắp hết, yêu cầu hậu mãi, phiếu chuyển kho, câu hỏi sản phẩm.
+
+**Nói đời thường**
+Mỗi lần đơn sang bước mới, khách nhận một email báo tin, có đường link xem tiến trình mà không cần đăng nhập. Email gửi "chạy nền" nên có lỗi mạng cũng không làm hỏng đơn. Bên trong cửa hàng, nhân viên có "cái chuông": có đơn mới, có khách huỷ, có hàng sắp hết thì chuông báo đúng cho nhân viên của cửa hàng đó; ai đọc rồi thì chỉ riêng người đó thấy là đã đọc.
+
+---
+
+### C13. Khuyến nghị và trợ lý AI
+
+**Nói kỹ thuật**
+- **Thu thập hành vi:** xem, bấm, thêm giỏ, mua, thích được ghi vào bảng hành vi (mua được ghi trong giao dịch đặt hàng).
+- **Cập nhật 30/11 (nhánh Yle):** gợi ý *Tương tự* mặc định dùng cosine; *Mua kèm* xếp theo luật kết hợp (confidence, lift); công thức cũ chỉ còn làm baseline offline. Số đo trong `AI_Service/README.md` là lần đo 29/11, cần chạy lại.
+- **Khuyến nghị (AI Service, FastAPI):** mô hình lai giữa lọc theo nội dung (đặc trưng sản phẩm) và ALS (hành vi), **huấn luyện lại mỗi ngày**. Backend gọi AI (thời hạn chờ 3 giây), AI trả danh sách kèm lý do, backend kiểm sản phẩm còn bán rồi trả về. AI chậm / ngừng thì dùng **danh sách dự phòng** (phổ biến, cùng danh mục). Bốn khu: dành cho bạn, tương tự, **mua kèm** (quan hệ phụ kiện, có lọc tương thích), **nâng cấp** (cùng danh mục, giá cao hơn tối đa 30%, không kém thông số nào).
+- **Khách mới:** bảng hỏi sở thích (loại sản phẩm bắt buộc, tầm giá, hãng, nhu cầu, mô tả tự do phân tích cục bộ không gọi LLM); không có sản phẩm khớp thì trả số lượng còn lại sau từng điều kiện chứ không tự nới lỏng.
+- **Chatbot (RAG + Function Calling):** chính sách được cắt đoạn, mã hoá vector (`multilingual-e5-small`), lưu pgvector; mô hình ngôn ngữ (Ollama + Qwen3 8B) truy hồi đoạn liên quan và gọi công cụ (tìm sản phẩm, chi tiết, tra đơn, giỏ, bảo hành, tìm cửa hàng) **bằng chính token của khách**, nên backend vẫn kiểm quyền như request bình thường. Thêm giỏ / huỷ đơn luôn cần khách **bấm xác nhận**. Câu trả lời hiện dần, hội thoại được lưu, giới hạn tin theo tài khoản và IP. Mô hình ngừng thì chatbot tự trả lời theo từ khoá hoặc báo tạm ngưng (503).
+- **ADMIN theo dõi:** trang **Gợi ý sản phẩm** (mô hình đang dùng, Precision / Recall / NDCG chạy lại được, tỉ lệ bấm / chuyển đổi từng khu) và trang **Lịch sử chatbot**.
+
+**Nói đời thường**
+Cửa hàng ghi nhớ khách hay xem gì, mua gì để gợi ý món hợp ý, kèm lời giải thích ("vì bạn đã xem…"). Khách mới chưa có gì để gợi ý thì được hỏi vài câu về sở thích. Trợ lý chat như một nhân viên tư vấn trực cả ngày: hỏi chính sách bảo hành thì trả lời theo tài liệu của cửa hàng; hỏi "đơn của tôi đâu" thì tra đúng đơn của chính khách đó (không xem được đơn người khác); việc quan trọng như thêm giỏ hay huỷ đơn thì luôn chờ khách bấm đồng ý. Nếu "bộ não AI" nghỉ thì cửa hàng vẫn bán bình thường, chỉ là gợi ý bớt thông minh.
+
+**Điểm cần nói thẳng:** nâng cấp chỉ có gợi ý cho khoảng 7% sản phẩm và mua kèm chưa hơn "bán chạy nhất" trên dữ liệu mô phỏng (chi tiết `AI_Service/CauHoi.md`); mô hình nhỏ chạy cục bộ nên đôi lúc chậm / sai; ADMIN xem lịch sử chat nhưng chưa có nhật ký truy cập.
+
+---
+
+### C14. Nhân sự, phân công, phân quyền
+
+**Nói kỹ thuật**
+- **Bốn vai trò**; tài khoản nội bộ có **đúng một** vai trò, không đồng thời là khách.
+- **Tuyển:** quản lý chi nhánh chỉ tuyển **STAFF** vào chi nhánh mình (`ROLE_NOT_ASSIGNABLE`); ADMIN tuyển STAFF / quản lý mọi chi nhánh và tạo ADMIN (gõ lại tên đăng nhập để xác nhận, mật khẩu tạm ngẫu nhiên hiện một lần). Chi nhánh phải đang mở; mỗi chi nhánh tối đa **một** quản lý.
+- **Mật khẩu tạm:** phải đổi ở lần đăng nhập đầu, hết hạn sau 7 ngày. Nhân sự không có luồng quên mật khẩu qua email.
+- **Phân công:** `employee_assignments`, mỗi nhân viên một phân công đang mở; chuyển chi nhánh thì kết thúc phân công cũ, mở mới, **thu hồi phiên** (lịch sử được giữ).
+- **Đổi vai trò / khoá / cho nghỉ / xoá mềm:** ADMIN đổi STAFF ↔ BRANCH_MANAGER, khoá, xoá mềm; quản lý cho nhân viên chi nhánh mình nghỉ; **tất cả đều thu hồi phiên**. Không tắt / xoá / hạ **ADMIN cuối cùng** (`LAST_ADMIN`).
+- **Kiểm quyền:** `StoreAccessGuard` đọc vai trò và chi nhánh hiện tại từ database ở mỗi request; ngoài phạm vi trả 403 (`ACCESS_DENIED`, `NO_ACTIVE_STORE_ASSIGNMENT`, `ADMIN_READ_ONLY`). Kiểm chứng bằng **ma trận quyền** (5 kiểu người gọi).
+
+**Nói đời thường**
+Ở cửa hàng thật, quản lý chi nhánh tuyển nhân viên cho chi nhánh mình, còn tổng giám đốc (ADMIN) lo toàn hệ thống. Mỗi nhân viên chỉ vào được "khu vực" của chi nhánh mình, như thẻ ra vào chỉ mở cửa tầng của mình. Nhân viên mới nhận mật khẩu tạm và phải đổi ngay. Đổi chỗ làm hay nghỉ việc thì thẻ cũ bị thu ngay, không phải chờ hết hạn. Hệ thống không bao giờ để mất người quản trị cuối cùng.
+
+---
+
+### C15. Báo cáo, hoa hồng, dashboard, nhật ký, đối soát
+
+**Nói kỹ thuật**
+- **Doanh thu** tính từ đơn `DELIVERED` theo `delivered_at`; hoàn tiền tính theo ngày hoàn tất (`completed_at`). STAFF không xem doanh thu; quản lý xem chi nhánh mình; ADMIN xem tất cả (kiểm ở backend theo vai trò).
+- **Báo cáo:** theo chi nhánh, ngày, danh mục, phương thức thanh toán, nhân viên, top sản phẩm, combo; **giá vốn hàng bán, lợi nhuận gộp, biên lợi nhuận** (dòng chưa có giá vốn bị loại khỏi phép tính và đếm riêng); xuất Excel; báo cáo hàng nhập kho; panel **insights** chiến lược (`GET /admin/reports/insights`).
+- **Hoa hồng:** `SalesRecorder` ghi lúc giao cho **nhân viên đã xác nhận đơn**, **1% tổng đơn** (`app.sales.commission-rate`), lưu `sales_records`.
+- **Dashboard** theo vai trò: ADMIN toàn hệ thống; quản lý số liệu chi nhánh; nhân viên "Việc của tôi hôm nay" (chỉ bộ đếm, không có tiền).
+- **Nhật ký thao tác** (`AuditLogFilter`): mọi request ghi (POST / PUT / PATCH / DELETE) **thành công** của nhân sự thành một dòng (ai, vai trò, giờ, hành động, đối tượng, IP, dữ liệu đã che mật khẩu / thẻ / CCCD / token); chỉ thêm, không sửa / xoá; chỉ ADMIN xem. Ghi đồng bộ sau thao tác, lỗi ghi bị bỏ qua nên có thể mất dòng; lượt chỉ xem không ghi.
+- **Đối soát chuyển khoản:** nhật ký mọi giao dịch ngân hàng (khớp / cần xem / không khớp) để ADMIN gán hoặc bỏ qua có lý do (xem C6b).
+
+**Nói đời thường**
+Cuối tháng quản lý mở báo cáo xem cửa hàng bán được bao nhiêu, lời bao nhiêu, mặt hàng nào chạy. Doanh thu chỉ tính khi hàng đã giao tới tay khách, không tính lúc mới đặt. Nhân viên chốt được đơn thì được 1% hoa hồng. Mọi thao tác thay đổi dữ liệu của nhân viên đều được ghi vào "cuốn nhật ký" mà chỉ quản trị viên đọc và không ai sửa được, như camera ghi hình trong cửa hàng. Mỗi người chỉ thấy phần số liệu đúng chức vụ của mình: nhân viên không xem được tiền.
+
+---
+
+### C16. Quản trị danh mục và cấu hình (ADMIN)
+
+**Nói kỹ thuật**
+Chỉ ADMIN: sản phẩm (thêm sửa, ảnh tải lên, phiên bản, thông số theo danh mục, **nhập từ Excel** kiểm trước toàn file), danh mục, thương hiệu, khuyến mãi, voucher (đã dùng thì khoá), combo, chi nhánh, phí giao từng tỉnh, **hạng thành viên** (ngưỡng và hệ số), điều kiện và bảng phí từng đối tác trả góp, nhà cung cấp, đánh giá (ẩn / hiện), người dùng (lọc theo vai trò / trạng thái / ngày tạo, khoá, đổi vai trò, xoá mềm, tạo ADMIN). Mọi thao tác ghi vào nhật ký (C15) và xoá cache liên quan (C17). Sản phẩm đã có đơn nên **ngừng bán** thay vì xoá.
+
+**Nói đời thường**
+Quản trị viên là người "bày hàng và đặt giá": đưa sản phẩm lên kệ, đặt khuyến mãi, phát mã giảm giá, mở thêm chi nhánh, quy định phí ship từng tỉnh. Nhân viên chi nhánh không được đụng vào những việc này vì ảnh hưởng toàn hệ thống.
+
+---
+
+### C17. Việc chạy nền, cache, bảo mật chung
+
+**Nói kỹ thuật**
+- **Tác vụ định kỳ** (`@Scheduled`, backend chỉ có hai): `StockAlertJob` mỗi 10 phút (email báo có hàng lại); `WishlistPriceAlertJob` mỗi giờ (so giá hiện tại với mốc của danh sách yêu thích: giảm thì gom các sản phẩm của một khách vào một email rồi hạ mốc; tăng lại thì nâng mốc để lần giảm sau báo tiếp). **Huấn luyện lại khuyến nghị** chạy mỗi ngày ở AI Service.
+- **Cache Redis:** danh mục, thương hiệu, chi tiết sản phẩm, báo cáo; tự xoá khi dữ liệu đổi; Redis lỗi thì đọc thẳng database; tồn kho không cache.
+- **Bảo mật:** mật khẩu băm, JWT ngắn hạn + refresh có thể thu hồi, giới hạn tốc độ (đăng ký, refresh, liên hệ, chatbot, email), khoá đăng nhập, escape dữ liệu người dùng trên giao diện, che dữ liệu nhạy cảm trong nhật ký, trình duyệt không gọi thẳng AI Service (backend gọi kèm khoá nội bộ).
+- **Triển khai:** Docker Compose gồm `postgres`, `redis`, `backend`, `ai-service`, `frontend` (nginx là cổng vào duy nhất, chuyển tiếp `/api`, `/uploads`).
+
+**Nói đời thường**
+Phía sau cửa hàng có hai "robot" làm việc đều đặn: một con cứ 10 phút xem món nào có hàng lại thì nhắn khách đã đăng ký, một con mỗi giờ xem món yêu thích nào giảm giá thì báo khách. Những dữ liệu hay xem được ghi nhớ sẵn cho trang web tải nhanh, và tự cập nhật khi có thay đổi. Hệ thống luôn chặn người lạ dò mật khẩu hay gửi quá nhiều yêu cầu.
+
+**Điểm cần nói thẳng:** không có tác vụ tự huỷ đơn treo, nhắc phiếu chuyển kho quá hạn hay nhắc đơn `SHIPPING` quá lâu.
+
+---
+
+### C18. Ba luồng xuyên suốt để kể từ đầu đến cuối
+
+#### C18a. Một đơn chuyển khoản trọn vẹn
+
+| Bước | Nói kỹ thuật | Nói đời thường |
 |---|---|---|
-| Access token | 30 phút, HS256 | `app.jwt.access-token-ttl` |
-| Refresh token | 7 ngày, lưu Redis dạng SHA-256, dùng một lần | xoay vòng bằng `GETDEL` |
-| Khoá đăng nhập | 5 lần sai / 15 phút → khoá 15 phút | theo tài khoản; đăng ký, refresh giới hạn theo IP |
-| Phân trang | mặc định 20, tối đa 100 | |
-| Upload ảnh | 5 MB / file, 6 MB / request | |
-| Phí giao mặc định | 30.000đ, ADMIN đặt phí riêng từng tỉnh | nhận tại cửa hàng miễn phí |
-| Trả góp | đơn từ 3.000.000đ, 3 / 6 / 9 / 12 tháng | đối tác mô phỏng |
-| Trả hàng | trong 7 ngày | hoàn đúng số đã trả |
-| Điểm | 1 điểm / 10.000đ × hệ số hạng; dùng tối đa 10% | 1 điểm = 1.000đ |
-| Hạng | Bạc 50 triệu / Vàng 150 triệu / Kim cương 300 triệu | ADMIN chỉnh được |
-| Hoa hồng | 1% tổng đơn | `SALES_COMMISSION_RATE` |
-| Email theo dõi đơn | mã ngẫu nhiên 64 ký tự | không cần đăng nhập |
-| Tác vụ nền | cảnh báo có hàng mỗi 10 phút; báo giảm giá yêu thích mỗi giờ | `@Scheduled` |
-| Chờ AI | 3 giây (khuyến nghị), 240 giây (chatbot) | quá hạn → dự phòng |
-| Test backend | 903 đạt (133 lớp) | database `techshopping_test` |
-
----
-
-## G. Câu hỏi về chức năng và luồng dữ liệu (hội đồng hỏi "nó chạy thế nào")
-
-Phần này đóng vai hội đồng khó tính, hỏi theo từng **chức năng**: chức năng đó làm gì, dữ liệu đi qua những đâu, ai được làm, lỗi giữa chừng thì sao. Cách trả lời nên theo thứ tự: (1) ai bấm gì trên giao diện, (2) gọi API nào, (3) backend kiểm gì và ghi gì vào bảng nào, (4) việc phụ (email, thông báo, cache) chạy lúc nào, (5) nếu lỗi giữa chừng thì còn lại gì.
-
-> Các câu dưới lấy từ [readme.md](readme.md) mục 3–4 và từ mã nguồn (`OrderServiceImpl`, `OrderStockLifecycle`, `OrderPaymentLifecycle`, `BankTransactionServiceImpl`, `CardPaymentServiceImpl`, `AfterSalesServiceImpl`). Tên bảng / tên lớp chỉ dùng khi đã mở file nguồn kiểm lại; chỗ nào em không chắc thì nói "em xin phép mở mã nguồn" thay vì đoán.
-
-### G0. Mẫu trả lời "dữ liệu đi qua đâu" (học thuộc một luồng làm khuôn)
-
-```
-Khách bấm "Đặt hàng"
-  → frontend: POST /api/v1/orders (kèm access token)  [qua nginx]
-  → backend: kiểm quyền (CUSTOMER) → khoá giỏ hàng (SELECT … FOR UPDATE) → kiểm từng dòng còn bán được
-  → tạo đơn PENDING, gán chi nhánh (chưa trừ kho)
-  → tính tiền trên server: tổng hàng → giảm combo → voucher → điểm → cộng phí giao
-  → lưu đơn + ghi lượt dùng voucher + ghi điểm đã dùng + ghi lịch sử trạng thái + tạo bản ghi thanh toán
-  → ghi hành vi PURCHASE cho khuyến nghị → xoá các dòng trong giỏ    (tất cả trong MỘT giao dịch)
-  → sau khi giao dịch commit: phát sự kiện → gửi email "đã đặt" ở luồng riêng
-  → trả đơn về giao diện
-```
-
-**Q110. Khi khách bấm "Đặt hàng", chuyện gì xảy ra từng bước?**
-Giao diện gọi `POST /orders`. Backend chạy **một giao dịch**: (1) nạp khách và kiểm hình thức thanh toán hợp lệ; (2) kiểm kiểu nhận hàng (giao tận nhà cần địa chỉ, nhận tại cửa hàng cần chọn cửa hàng); (3) khoá giỏ hàng của khách bằng `SELECT … FOR UPDATE`; (4) kiểm mọi dòng còn bán được; (5) tạo đơn `PENDING`, gán chi nhánh; (6) chụp từng dòng thành `order_items` (giá lúc đặt); (7) tính giảm: combo → voucher → điểm; (8) cộng phí giao; (9) kiểm điều kiện thanh toán (ví dụ trả góp từ 3.000.000đ); (10) lưu đơn, ghi lượt dùng voucher, ghi điểm đã dùng, ghi lịch sử trạng thái, tạo bản ghi thanh toán / hồ sơ trả góp; (11) ghi hành vi mua cho phần khuyến nghị; (12) xoá giỏ. Một bước lỗi thì cả giao dịch lui lại, không có đơn nửa chừng.
-
-**Q111. Đặt hàng có trừ kho ngay không?**
-**Không.** Đặt hàng chỉ **chọn chi nhánh** (kiểm đủ hàng tại thời điểm đặt), kho chỉ bị trừ khi nhân viên **xác nhận đơn** (`CONFIRMED`). Lý do: đơn chuyển khoản / thẻ / trả góp có thể không bao giờ được trả; trừ kho sớm sẽ giữ hàng của khách không trả tiền. Đổi lại: giữa lúc đặt và lúc xác nhận, hàng có thể bị đơn khác lấy mất, khi đó xác nhận trả lỗi `INSUFFICIENT_STOCK` kèm danh sách dòng thiếu và ADMIN đổi chi nhánh xử lý.
-
-**Q112. Hai người cùng đặt chiếc máy cuối cùng thì sao?**
-Cả hai đều đặt được (đặt không trừ kho). Khi nhân viên xác nhận, khoá hàng tồn kho (`FOR UPDATE`, sắp theo mã phiên bản) làm hai lần xác nhận **xếp hàng**: đơn xác nhận trước trừ kho, đơn sau thấy không đủ nên nhận lỗi `INSUFFICIENT_STOCK` và vẫn ở `PENDING` để đổi chi nhánh hoặc huỷ. Điểm yếu cần nói thẳng: khách thứ hai chỉ biết hết hàng ở bước xác nhận chứ không phải lúc đặt.
-
-**Q113. Khách bấm "Đặt hàng" hai lần liên tiếp (hoặc mạng chậm bấm lại) có ra hai đơn không?**
-Không. Giỏ bị khoá khi đặt; lần gửi thứ hai phải chờ rồi thấy giỏ đã rỗng nên báo giỏ trống. Đây chính là lý do khoá giỏ ngay đầu giao dịch.
-
-**Q114. Giá do ai quyết định, tại sao không tin giá từ trình duyệt?**
-Do **server**. Request đặt hàng không mang giá; server đọc giỏ, tính lại giá từng phiên bản (lấy thấp hơn giữa giá giảm thủ công và khuyến mãi đang chạy), rồi áp combo, voucher, điểm. Nếu tin giá từ trình duyệt thì khách sửa request là mua 1đ. Đơn đã đặt **giữ nguyên giá** dù sau đó khuyến mãi đổi.
-
-**Q115. Thứ tự giảm giá là gì và vì sao?**
-Khuyến mãi sản phẩm → combo → voucher → điểm; phí giao tính riêng, không bị giảm. Voucher tính % trên giá đã khuyến mãi (không giảm phí ship); điểm tính sau voucher, tối đa 10% phần hàng còn lại. Thứ tự cố định để cùng một giỏ luôn ra cùng một số và để các mức trần (10% điểm, mức giảm tối đa của voucher) có nghĩa rõ ràng.
-
-**Q116. Giỏ hàng lưu ở đâu? Khách chưa đăng nhập có giỏ không?**
-Giỏ lưu **trên server theo tài khoản** (không phải localStorage), nên đổi máy vẫn còn. Đặt hàng, giỏ, thanh toán yêu cầu đăng nhập. Điểm cần nói: khách vãng lai không có giỏ trên server; "sản phẩm đã xem" thì lưu ở trình duyệt.
-
-**Q117. Giỏ có sản phẩm bị ngừng bán hoặc hết hàng giữa chừng thì sao?**
-Khi đặt, mỗi dòng được kiểm `isPurchasable`; còn dòng không mua được thì đặt bị từ chối kèm danh sách mã phiên bản, khách phải bỏ các dòng đó. Nút "Mua lại" ở lịch sử đơn thêm sản phẩm với **giá hiện tại** và báo sản phẩm nào không còn bán.
-
-**Q118. Đơn có những trạng thái nào, ai được chuyển?**
-`PENDING → CONFIRMED → SHIPPING → DELIVERED`, và `CANCELLED` từ `PENDING` hoặc `CONFIRMED`. Khách chỉ tự huỷ khi `PENDING`. Nhân viên / quản lý chi nhánh xử lý; ADMIN chỉ xem và điều phối (đổi chi nhánh của đơn đang chờ). Mọi lần đổi trạng thái đi qua **một điểm ghi** `order_status_history`, nơi đó cũng phát sự kiện gửi email.
-
-**Q119. Có thể xác nhận đơn khi khách chưa trả tiền không?**
-Tuỳ hình thức: **COD** xác nhận được ngay (tiền thu khi giao). **Chuyển khoản / thẻ**: bắt buộc khoản thanh toán đã `PAID`, nếu chưa thì lỗi `PAYMENT_REQUIRED`. **Trả góp**: hồ sơ phải được đối tác duyệt (`APPROVED` hoặc `SETTLED`), nếu không thì `INSTALLMENT_NOT_APPROVED`.
-
-**Q120. Huỷ đơn thì hàng, tiền, voucher, điểm đi đâu?**
-- **Kho:** chỉ đơn đã `CONFIRMED` mới có trừ kho; huỷ thì hoàn **đúng những gì đã trừ** (đọc lại các dòng `OUT` trong sổ kho, ghi dòng `RETURN`), về đúng chi nhánh đã trừ.
-- **Tiền:** khoản chờ trả thì chuyển `CANCELLED` (và đóng phiên Stripe nếu có); khoản đã trả thì chuyển `REFUND_PENDING` chờ hoàn; trả góp chưa được đối tác chuyển tiền thì chỉ `CANCELLED` và rút hồ sơ khỏi đối tác.
-- **Voucher:** trả lại lượt dùng.
-- **Điểm:** hoàn điểm đã dùng; nếu đơn đã trả tiền thì trừ lại điểm đã tích và chi tiêu đã cộng.
-- **Email:** gửi mail "đã huỷ".
-
-**Q121. Sau khi giao, tiền COD vào hệ thống lúc nào?**
-Khi đơn sang `DELIVERED`, nếu là COD và khoản thanh toán đang `PENDING` thì chuyển `PAID`, ghi người xác nhận và giờ, đồng thời **tích điểm** (điểm của đơn COD chỉ tính lúc giao). Đơn chuyển khoản / thẻ / trả góp đã tích điểm từ lúc được xác nhận đã trả.
-
-**Q122. Đơn giao tận nhà được gán chi nhánh nào, nếu không chi nhánh nào đủ cả đơn?**
-Chọn chi nhánh **khớp địa chỉ giao nhất (theo quận / thành phố, xem Q123) mà còn đủ hàng cho cả đơn** (`NearestStoreResolver`). Không chi nhánh đang mở nào đủ cả đơn thì đặt hàng bị từ chối `OUT_OF_STOCK` kèm các dòng thiếu; hệ thống **không tách một đơn thành nhiều đơn**. Hạn chế cần nêu: một giỏ nhiều món mà mỗi chi nhánh chỉ có một phần thì khách phải bỏ bớt món.
-
-**Q123. "Gần nhất" được tính bằng gì, có dùng bản đồ không?**
-**Không dùng bản đồ hay khoảng cách thật.** Dự án không có dịch vụ bản đồ (giống thanh toán, phần này là mô phỏng), nên "gần nhất" là **so khớp chữ** của địa chỉ giao với quận / thành phố của chi nhánh (`NearestStoreResolver`): địa chỉ nêu cả quận và thành phố của chi nhánh = 3 điểm, chỉ quận = 2, chỉ thành phố = 1. So sánh không dấu, không phân biệt hoa thường, khớp **nguyên từ** ("Quận 1" không khớp "Quận 10"), có mở rộng viết tắt (Q.1 / Q1, TP, HCM / TPHCM / Sài Gòn → Hồ Chí Minh, HN → Hà Nội). Hoà điểm thì chọn chi nhánh **còn nhiều hàng hơn** của các phiên bản trong đơn, rồi tới chi nhánh có mã nhỏ nhất. Chỉ xét các chi nhánh **đang mở và đủ hàng cho cả đơn**.
-Điểm yếu cần nói thẳng: địa chỉ viết sai chính tả hoặc không nêu quận thì điểm bằng 0 và đơn rơi về chi nhánh theo tồn kho / mã nhỏ nhất, không phải chi nhánh thật sự gần. ADMIN đổi được chi nhánh của đơn `PENDING`. Hướng nâng cấp: dùng API địa chỉ / bản đồ để lấy toạ độ và tính khoảng cách.
-
-**Q123b. Vậy nói "gần nhất" trong báo cáo có đúng không?**
-Nên diễn đạt chính xác hơn là "**chi nhánh khớp địa chỉ giao nhất (theo quận / thành phố) và còn đủ hàng**". Nếu hội đồng hỏi về khoảng cách thực tế thì trả lời: đây là xấp xỉ theo khu vực hành chính, chưa dùng toạ độ.
-
-**Q124. Khách đổi ý ở trang thanh toán QR, bấm Back, có mất giỏ không?**
-Không. Đơn chuyển khoản / thẻ chưa trả có nút **Huỷ thanh toán**: đơn bị huỷ, voucher trả lượt, và **đúng các sản phẩm của đơn quay lại giỏ**. Nếu khách bấm Back, giỏ và trang đặt hàng nhắc "Đơn DH… đang chờ thanh toán" với hai lựa chọn: tiếp tục thanh toán hoặc huỷ đơn lấy lại giỏ.
-
-**Q125. Đơn chuyển khoản treo mãi không trả thì sao?**
-Đơn nằm `PENDING` với khoản thanh toán `PENDING`; khách tự huỷ được, nhân viên cũng huỷ được. Điểm yếu cần nói thẳng: hệ thống **chưa có tác vụ tự huỷ** đơn quá hạn thanh toán (em đã kiểm mã: chỉ có hai tác vụ `@Scheduled`, là cảnh báo có hàng mỗi 10 phút và báo giảm giá yêu thích mỗi giờ). Trang QR có đếm ngược hạn nhưng đó chỉ là phần hiển thị; đơn treo thì khách hoặc nhân viên huỷ tay. Hướng cải tiến: thêm tác vụ định kỳ huỷ đơn chuyển khoản / thẻ `PENDING` quá N giờ (trả voucher, điểm và sản phẩm về giỏ như nút Huỷ thanh toán).
-
-### G1. Tài khoản và đăng nhập
-
-**Q126. Đăng ký, đăng nhập đi qua những đâu?**
-Giao diện → `POST /auth/register` hoặc `/auth/login` → backend băm / kiểm mật khẩu, kiểm khoá đăng nhập (Redis đếm lần sai) → trả access token (JWT 30 phút) + refresh token (7 ngày, **lưu băm SHA-256 trong Redis**, dùng một lần). Mỗi request sau đó mang access token; hết hạn thì giao diện gọi refresh, token cũ bị `GETDEL` nên không dùng lại được.
-
-**Q127. Vì sao quyền kiểm ở backend và đọc từ database chứ không tin vai trò trong token?**
-Vì đổi vai trò, chuyển chi nhánh, khoá tài khoản phải có hiệu lực ngay, trong khi JWT còn hạn tới 30 phút. Backend đọc vai trò và chi nhánh được gán từ database ở mọi request, và các thao tác nhạy cảm (đổi vai trò, chuyển chi nhánh, cho nghỉ, khoá) còn **thu hồi phiên** của người đó.
-
-**Q128. Quên mật khẩu hoạt động thế nào, có lộ thông tin không?**
-Khách nhập email → hệ thống gửi email chứa liên kết đặt lại, **hạn 30 phút, dùng một lần**; đặt lại xong thì **kết thúc mọi phiên đang đăng nhập**. Token ngẫu nhiên, **chỉ lưu bản băm SHA-256 trong Redis** với hạn 30 phút (không nằm trong database nên lộ database cũng không lộ token); yêu cầu mới thì token cũ bị xoá. Chống liệt kê tài khoản: hàm yêu cầu **luôn trả về như nhau** dù email có tồn tại, bị khoá hay vượt giới hạn (lý do bỏ qua chỉ ghi vào nhật ký email), và email gửi ở luồng riêng nên thời gian phản hồi không lộ gì. Có giới hạn số yêu cầu mỗi giờ cho mỗi email. **Chỉ tài khoản khách** tự đặt lại được; tài khoản nhân sự phải xin mật khẩu từ quản lý.
-
-**Q129. Đăng nhập bằng Google đi qua đâu, ai xác minh?**
-Trình duyệt lấy `credential` (ID token) từ Google → gửi lên backend → **backend xác minh chữ ký RS256 bằng khoá công khai của Google, kiểm issuer, audience và hạn** (không tin giao diện). Chỉ khi email do Google **đã xác minh** thì mới gắn vào tài khoản cùng email hoặc tạo tài khoản khách mới. Tài khoản nhân sự (STAFF, BRANCH_MANAGER, ADMIN) **không dùng được Google**.
-
-**Q130. Nếu ai đó tạo sẵn tài khoản bằng email của người khác rồi người thật đăng nhập Google?**
-Vì Google chỉ được gắn khi email đã được Google xác minh, người thật đăng nhập bằng Google sẽ vào chính tài khoản mang email đó. Điểm yếu cần nói thẳng: **đăng ký thường không bắt xác minh email** (em đã kiểm mã: chỉ luồng Google kiểm `emailVerified`). Nên nếu kẻ xấu đăng ký trước bằng email của người khác, rồi người thật đăng nhập Google bằng email đó, họ vào đúng tài khoản ấy và kẻ xấu vẫn dùng được mật khẩu đã đặt. Hướng sửa: gửi email xác minh lúc đăng ký, hoặc khi gắn Google thì buộc đặt lại mật khẩu.
-
-**Q131. Tài khoản nhân viên được tạo thế nào?**
-Do ADMIN hoặc Quản lý chi nhánh tuyển (không tự đăng ký). Mật khẩu là **mật khẩu tạm**: phải đổi ở lần đăng nhập đầu và hết hạn sau 7 ngày; tạo ADMIN thì mật khẩu tạm là chuỗi ngẫu nhiên hiện **đúng một lần**, kèm bước gõ lại tên đăng nhập để xác nhận. Hệ thống **không bao giờ** tắt hay xoá ADMIN cuối cùng.
-
-**Q132. Một người vừa là khách vừa là nhân viên được không?**
-Không. Mỗi tài khoản nội bộ có **đúng một** vai trò và không bao giờ đồng thời là khách hàng.
-
-### G2. Sản phẩm, tìm kiếm, so sánh, yêu thích
-
-**Q133. Một "sản phẩm" và một "phiên bản" khác nhau thế nào, giá và tồn kho nằm ở đâu?**
-Sản phẩm là mặt hàng chung (tên, thương hiệu, danh mục, mô tả, thông số); **phiên bản** (dung lượng / RAM / màu) mới là đơn vị có **giá, tồn kho, giá vốn**. Giỏ, đơn, tồn kho, phiếu nhập đều theo mã phiên bản. Thẻ sản phẩm hiện nút phiên bản và đổi giá theo phiên bản.
-
-**Q134. Bộ lọc thông số (RAM, chip, CPU…) lấy dữ liệu từ đâu?**
-Từ bảng thông số theo danh mục (thuộc tính và giá trị thuộc tính), ADMIN khai báo khi thêm sản phẩm. Lọc theo "nhu cầu" (gaming, học tập – văn phòng, đồ hoạ) dùng bảng nhu cầu gắn với sản phẩm. Điểm yếu: chất lượng lọc phụ thuộc dữ liệu thông số được nhập đầy đủ; sản phẩm thiếu thông số sẽ không hiện khi lọc.
-
-**Q135. Tìm kiếm sản phẩm hoạt động thế nào?**
-Tìm theo từ khoá trên tên / thương hiệu kết hợp bộ lọc danh mục, hãng, khoảng giá, có phân trang. Đây là tìm kiếm văn bản của database, **không phải** tìm ngữ nghĩa; tìm theo ý ("máy chơi game dưới 20 triệu") là việc của **trợ lý AI** (RAG + công cụ).
-
-**Q136. Trang chi tiết sản phẩm được cache, vậy giá và tồn kho có bị cũ không?**
-Redis cache các dữ liệu đọc nhiều (danh mục, thương hiệu, trang chi tiết, báo cáo) và **tự xoá khi dữ liệu liên quan đổi**. **Tồn kho luôn đọc mới**, không cache. Redis lỗi thì đọc thẳng database. Rủi ro: khuyến mãi tới giờ bắt đầu / kết thúc thì giá hiển thị phụ thuộc cách khoá cache gắn với thời gian; nên mở lại phần cache khuyến mãi nếu hội đồng hỏi.
-
-**Q137. So sánh sản phẩm: tối đa mấy sản phẩm, dữ liệu lấy đâu?**
-Tối đa **4 sản phẩm cùng danh mục**; bảng so sánh lấy giá, thương hiệu, đánh giá, bảo hành, tồn kho và từng thông số, tô nổi dòng khác nhau, có chế độ chỉ hiện điểm khác nhau. Giới hạn cùng danh mục vì khác danh mục không có thông số chung để so.
-
-**Q138. Danh sách yêu thích và email báo giảm giá chạy thế nào?**
-Khi khách thả tim, hệ thống lưu sản phẩm và **mốc giá lúc đó**. **Mỗi giờ** một tác vụ định kỳ so giá bán hiện tại (đã tính khuyến mãi) với mốc: thấp hơn thì gom các sản phẩm giảm của cùng một khách vào **một email** rồi hạ mốc xuống; giá tăng lại thì nâng mốc lên để lần giảm sau lại được báo. Email dùng chung đường gửi, giới hạn và nhật ký với email đơn hàng.
-
-**Q139. "Báo khi có hàng" hoạt động thế nào?**
-Phiên bản hết hàng ở **mọi** chi nhánh có nút đăng ký; một tác vụ chạy **mỗi 10 phút** kiểm phiên bản đã có hàng lại và gửi **một** email cho người đăng ký.
-
-**Q140. Sản phẩm đã xem lưu ở đâu, có đồng bộ giữa các máy không?**
-Lưu **trên trình duyệt**, tối đa 10 sản phẩm, hiện giá mới nhất khi mở lại; **không đồng bộ** giữa các máy. Còn hành vi xem / bấm dùng cho khuyến nghị thì được gửi về server khi khách đã đăng nhập.
-
-### G3. Khuyến mãi, combo, voucher
-
-**Q141. Khuyến mãi theo thời gian được áp thế nào, có chồng nhiều chương trình không?**
-Chương trình có thời gian bắt đầu / kết thúc, giảm theo phần trăm hoặc số tiền, có thể đặt mức riêng cho từng sản phẩm. Khi tính giá, hệ thống lấy **giá thấp hơn** giữa giá giảm thủ công và giá khuyến mãi đang chạy, không cộng dồn nhiều lớp. Giỏ hiển thị tên khuyến mãi đang áp.
-
-**Q142. Combo mua kèm hoạt động thế nào, dữ liệu đi đâu?**
-ADMIN tạo combo: một sản phẩm chính + các món kèm, mỗi món có mức giảm riêng, có thời hạn và bật / tạm dừng. Giỏ đủ món thì **tự giảm** (kể cả thêm riêng lẻ); bỏ sản phẩm chính thì món kèm về giá thường. Khi đặt đơn, phần giảm được chia vào từng dòng (`comboDiscount`) và ghi các combo đã áp vào đơn; chi tiết đơn hiện nhãn combo và dòng "Giảm combo", báo cáo doanh thu có bảng theo combo. Mỗi sản phẩm chính chỉ cho giảm **một món kèm cùng loại**.
-
-**Q143. Voucher kiểm những điều kiện nào, kiểm ở đâu?**
-Ở backend khi đặt đơn: mã còn hiệu lực, đơn tối thiểu, phạm vi (toàn bộ hoặc theo danh mục), tổng lượt, **lượt mỗi khách**; giảm % có **mức giảm tối đa**; tính trên giá đã khuyến mãi, không giảm phí ship. Giao diện chỉ hiện gợi ý (mã chưa đủ điều kiện có lý do). Lượt dùng được ghi cùng giao dịch đặt đơn (`recordUse`); đơn huỷ trước khi giao thì trả lại lượt (`releaseFor`).
-
-**Q144. Hai khách cùng dùng voucher chỉ còn 1 lượt thì sao?**
-Không vượt được. `applyToOrder` **khoá dòng voucher** (`SELECT … FOR UPDATE`, `findByIdForUpdate`) rồi mới kiểm điều kiện và tăng `usedCount`, nên hai giao dịch đặt hàng cùng mã **xếp hàng**: người đến sau thấy hết lượt và nhận lỗi `VOUCHER_NOT_APPLICABLE`. Lượt mỗi khách đếm theo các lần dùng chưa được trả (`releasedAt` rỗng). Cùng kiểu khoá bi quan với tồn kho (Q30).
-
-**Q145. Phí giao hàng tính thế nào?**
-Mặc định **30.000đ cho mọi đơn giao tận nhà** (không còn ngưỡng miễn phí); ADMIN đặt phí riêng cho **từng tỉnh / thành** (0đ = miễn phí tỉnh đó); nhận tại cửa hàng miễn phí. Trang thanh toán hiện đúng phí ngay khi khách chọn tỉnh / thành, và server tính lại khi đặt.
-
-### G4. Thanh toán
-
-**Q146. COD hoạt động thế nào?**
-Đơn tạo với khoản thanh toán `PENDING`; nhân viên giao hàng thu tiền; khi đơn sang `DELIVERED`, khoản thanh toán chuyển `PAID` (ghi người xác nhận) và điểm được tích. Phiếu giao hàng in ra có **số tiền cần thu**.
-
-**Q147. Chuyển khoản VietQR: dữ liệu đi từ ngân hàng về đơn qua đâu?**
-```
-Khách quét QR (nội dung = mã đơn DH + 8 số)
-  → ngân hàng / dịch vụ trung gian gọi webhook của cửa hàng (định dạng kiểu SePay, kèm khoá bí mật)
-  → backend: chỉ nhận giao dịch tiền VÀO; bỏ qua nếu mã giao dịch đã có (chống gửi lặp)
-  → kiểm số tài khoản nhận đúng của cửa hàng; đọc mã đơn trong nội dung
-  → khoá đơn (FOR UPDATE); kiểm: đơn dùng chuyển khoản, đang chờ, ĐÚNG số tiền
-  → khớp: khoản thanh toán thành PAID, giao dịch MATCHED, phát mail "đã nhận thanh toán"
-  → không khớp: giao dịch giữ ở trang Đối soát (REVIEW / UNMATCHED) để ADMIN gán hoặc bỏ qua
-```
-Tiền về **một** tài khoản của công ty; doanh thu theo chi nhánh vẫn tính từ đơn đã giao.
-
-**Q148. Khách chuyển thiếu / thừa tiền, hoặc ghi sai nội dung thì sao?**
-Hệ thống **không tự xác nhận**: giao dịch được lưu với trạng thái cần xem xét và lý do (ví dụ "Số tiền chuyển X khác số tiền của đơn Y", "Nội dung chuyển khoản không có mã đơn hàng", "đơn đã thanh toán trước đó (có thể chuyển thừa)", "đơn đã huỷ cần hoàn tiền"). ADMIN gán thủ công vào đơn (có thể chấp nhận số tiền khác, kèm lý do) hoặc bỏ qua (bắt buộc ghi lý do); mọi thao tác ghi nhật ký.
-
-**Q149. Webhook bị gửi lặp hoặc bị giả mạo thì sao?**
-Lặp: mỗi giao dịch có mã ngoài (`externalId`), nếu đã có thì bỏ qua và trả OK (idempotent). Giả mạo: webhook xác thực bằng **khoá bí mật**; giao dịch có số tài khoản không phải của cửa hàng bị xếp `UNMATCHED`. Giới hạn: ở chế độ trình diễn có ô "giả lập ngân hàng báo tiền" và tự xác nhận sau một phút; phải **tắt** khi chạy thật (em đã nêu ở Q107).
-
-**Q150. Thanh toán thẻ Stripe: dữ liệu đi qua đâu?**
-```
-Đặt đơn xong → giao diện gọi tạo phiên Checkout → backend tạo phiên Stripe (VND, mã đơn) hoặc dùng lại phiên còn mở
-  → khách sang trang của Stripe, nhập thẻ (Stripe giữ dữ liệu thẻ, hệ thống không thấy số thẻ)
-  → Stripe đưa khách về trang thanh toán của cửa hàng (địa chỉ phải thuộc nguồn được phép)
-  → backend HỎI LẠI Stripe phiên đã trả chưa (chạy được cả khi không có webhook, ví dụ máy cá nhân)
-  → nếu web công khai: webhook Stripe (kiểm chữ ký, chống gửi lại sau 5 phút) xác nhận cả khi khách đóng trình duyệt
-  → chỉ ghi PAID khi đúng số tiền và đơn vị tiền
-```
-Đơn bị huỷ thì phiên Stripe bị đóng; nếu tiền vẫn về thì khoản chuyển sang chờ hoàn tiền. Hình thức này chỉ dùng **khoá thử** (thẻ 4242…, không trừ tiền thật) vì Stripe không mở tài khoản người bán ở Việt Nam; không có khoá thì hình thức bị ẩn.
-
-**Q151. Vì sao không tin trang "thành công" mà Stripe chuyển về?**
-Vì địa chỉ đó khách sửa được. Backend phải **hỏi Stripe** phiên đã trả chưa và kiểm đúng số tiền / đơn vị rồi mới ghi `PAID`; webhook thêm lớp kiểm chữ ký.
-
-**Q152. Trả góp 0%: luồng từ đặt hàng đến nhận tiền?**
-Khách chọn đối tác (thẻ tín dụng kèm ngân hàng phát hành, hoặc công ty tài chính chỉ cần CCCD) và kỳ hạn (3 / 6 / 9 / 12 tháng, mỗi đối tác có khoảng giá trị đơn riêng; đơn từ 3.000.000đ) → hệ thống tạo hồ sơ trả góp `PENDING_APPROVAL` và gửi đối tác qua cổng chung → đối tác trả kết quả bằng webhook: **duyệt** thì đơn coi như đã thanh toán, cửa hàng mới được xác nhận; **từ chối** thì khách gửi cho đối tác khác hoặc đổi cách thanh toán → giao hàng xong, đối tác chuyển tiền, nhân viên ghi nhận (`SETTLED`). Cửa hàng chịu **phí đối tác** (phần trăm giá trị đơn theo kỳ hạn, chốt lúc duyệt) và nhận số còn lại. Đối tác trong đồ án là **mô phỏng**, cổng chung giúp thay bằng đối tác thật.
-
-**Q153. Đơn trả góp bị huỷ sau khi đối tác đã duyệt thì sao?**
-Hồ sơ chuyển `CANCELLED` và được **rút khỏi đối tác**. Chỉ khi đối tác **đã chuyển tiền** (`SETTLED`) cửa hàng mới nợ khoản hoàn (`REFUND_PENDING`); chưa chuyển thì không có tiền để hoàn.
-
-**Q154. Hoàn tiền thực hiện thế nào, hệ thống có tự chuyển tiền không?**
-Không tự chuyển. Khoản thanh toán sang `REFUND_PENDING`; nhân viên hoàn tiền ngoài hệ thống (khách có thể gửi tài khoản nhận hoàn khi huỷ) rồi bấm **xác nhận đã hoàn**, hệ thống ghi người làm và giờ. Hệ thống quản lý **trạng thái và sổ sách** chứ không kết nối ngân hàng để chi tiền.
-
-**Q155. Một đơn có thể có nhiều khoản thanh toán không?**
-Đơn có một khoản thanh toán chính; riêng trả góp có thêm hồ sơ trả góp gắn với đơn (truy vấn tách khoản chính bằng điều kiện `installmentPayment` rỗng). Không hỗ trợ thanh toán chia nhiều phương thức cho một đơn.
-
-### G5. Tồn kho, nhập hàng, chuyển kho
-
-**Q156. Tồn kho được tổ chức thế nào?**
-Mỗi **chi nhánh có tồn kho riêng theo từng phiên bản**; mọi biến động ghi vào **sổ kho** (loại: nhập, xuất theo đơn, hoàn lại, chuyển đi / chuyển đến, kèm mã đơn hoặc mã phiếu và người làm). Nhờ sổ kho, huỷ đơn hoàn đúng số đã trừ và có thể đối chiếu lại tồn.
-
-**Q157. Nhập hàng và giá vốn tính thế nào?**
-Nhân viên lập **phiếu nhập** nhiều dòng cho chi nhánh mình (nhà cung cấp, phiên bản, số lượng, giá nhập). Phiếu **nháp** sửa / huỷ tự do; khi **hoàn tất** mới cộng tồn kho, ghi sổ kho kèm mã phiếu và cập nhật **giá vốn bình quân gia quyền** của phiên bản (tính trên tồn kho của mọi chi nhánh). Khi đơn được xác nhận, **giá vốn của từng dòng được chốt** vào dòng đơn để báo cáo lợi nhuận không thay đổi về sau.
-
-**Q158. Vì sao chốt giá vốn lúc xác nhận chứ không tính lúc xem báo cáo?**
-Vì giá vốn bình quân đổi sau mỗi lần nhập; nếu tính lúc xem báo cáo thì lợi nhuận của đơn cũ thay đổi theo từng phiếu nhập mới. Chốt lúc xác nhận cho số **bất biến**. Đổi lại: đơn xác nhận trước khi có giá vốn thì thiếu giá vốn, nên báo cáo nêu rõ **số sản phẩm chưa có giá vốn** và lợi nhuận chỉ tính trên phần đã biết.
-
-**Q159. Chuyển kho giữa hai chi nhánh đi qua những bước nào?**
-Chi nhánh gửi lập phiếu (nháp chỉ chi nhánh gửi thấy) → **gửi hàng**: tồn kho chi nhánh gửi **giảm ngay** (không đủ hàng thì không gửi và báo từng dòng thiếu) → chi nhánh nhận **xác nhận nhận hàng**: tồn kho của họ tăng. Huỷ phiếu đang chuyển thì hàng **về lại chi nhánh gửi**. Mọi bước ghi sổ kho với loại chuyển đi / chuyển đến (không tính là hàng nhập, nên không làm sai giá vốn).
-
-**Q160. Hàng đang "trên đường" chuyển kho nằm ở đâu?**
-Đã trừ khỏi chi nhánh gửi và chưa cộng vào chi nhánh nhận, tức nằm ở trạng thái phiếu **đang chuyển**; trong thời gian đó không chi nhánh nào bán được. Đây là đánh đổi chấp nhận để không bán trùng.
-
-**Q161. Nhập sản phẩm từ Excel có an toàn không?**
-Có bước **kiểm trước toàn bộ file**; nếu có lỗi thì **không ghi gì cả** (tất cả hoặc không), nên không có chuyện nhập được nửa file. Trang Tồn kho cũng có nhập kho từ Excel; trước khi khẳng định cùng cơ chế "tất cả hoặc không" cho phần này, nên mở `service/excel` kiểm lại.
-
-**Q162. Cảnh báo sắp hết hàng gửi cho ai, lúc nào?**
-Khi xác nhận đơn trừ kho, hệ thống kiểm mức trước / sau và tạo **thông báo nội bộ** (chuông ở thanh trên) tới đúng nhân viên của chi nhánh đó hoặc nhóm chung; mỗi người có trạng thái đã đọc riêng. Cảnh báo sắp hết / hết hàng cũng hiện ở trang Tồn kho.
-
-### G6. Hậu mãi (bảo hành, bảo trì, trả hàng)
-
-**Q163. Bảo hành dựa trên dữ liệu nào?**
-**Phiếu bảo hành** được sinh khi đơn **được giao**, theo số tháng bảo hành của sản phẩm. Khách chỉ gửi yêu cầu bảo hành khi **còn hạn** và chỉ với đơn của chính mình.
-
-**Q164. Trả hàng hoàn tiền: luồng và điều kiện?**
-Trong **7 ngày kể từ ngày giao** (so với `deliveredAt`; quá hạn bị từ chối với lý do rõ). Khách gửi yêu cầu kèm ảnh → nhân viên **duyệt** → **nhận hàng** (chọn món còn bán được để **cộng lại kho**) → **hoàn tiền**. Số hoàn là **đúng số khách đã trả** (sau voucher, điểm, combo), không phải giá niêm yết.
-
-**Q165. Trả hàng thì điểm, voucher, combo xử lý ra sao?**
-Điểm đã dùng được **hoàn lại** và điểm đã tích tương ứng **bị trừ**; số hoàn tiền tính theo số đã trả thực nên phần giảm combo / voucher không bị hoàn dư.
-
-**Q166. Vì sao trả hàng phải chọn "món còn bán được" mới cộng lại kho?**
-Hàng khách trả có thể hỏng hoặc đã mở; cộng thẳng vào kho sẽ bán lại hàng lỗi. Nhân viên kiểm từng món, món đạt mới nhập lại tồn.
-
-**Q167. Bảo trì có mất phí không?**
-Có thể mất phí (khác bảo hành). Yêu cầu có trạng thái, ghi chú xử lý và lý do từ chối; khách theo dõi ở trang "Yêu cầu dịch vụ".
-
-### G7. Điểm tích luỹ và hạng thành viên
-
-**Q168. Điểm được tích khi nào, tính thế nào?**
-**1 điểm / 10.000đ tiền hàng thực trả**, nhân hệ số hạng, tích khi đơn **đã thanh toán**: chuyển khoản được xác nhận, thẻ đã trả, trả góp được duyệt; **COD thì khi giao**. Dùng: 1 điểm = 1.000đ, **tối đa 10%** giá trị hàng (tính sau voucher).
-
-**Q169. Vì sao tích điểm theo "tiền thực trả" chứ không theo giá niêm yết?**
-Để không thể "lách" bằng cách dùng voucher / điểm rồi vẫn tích điểm trên phần được giảm (vòng lặp tự tạo điểm). Phí giao không tính điểm.
-
-**Q170. Hạng được xét thế nào, có bị hạ không?**
-Theo **tổng chi tiêu** (Bạc 50 triệu, Vàng 150 triệu, Kim cương 300 triệu; ADMIN chỉnh được, hạ ngưỡng thì khách đủ điều kiện được nâng ngay). **Hạng đã đạt không bị hạ**, kể cả khi sau đó đơn bị huỷ / trả. Hệ quả cần nêu: có thể có khách giữ hạng dù chi tiêu thực giảm; đây là lựa chọn để tránh "đang là Vàng bỗng thành Bạc".
-
-**Q171. Huỷ đơn đã trả tiền thì điểm xử lý thế nào?**
-Hoàn điểm đã **dùng** cho khách và **trừ lại** điểm đã tích cùng khoản chi tiêu đã cộng của đơn đó.
-
-### G8. Đánh giá, hỏi đáp, liên hệ, email, thông báo
-
-**Q172. Ai được đánh giá, "Đã mua hàng" kiểm thế nào?**
-Khách đã đăng nhập; nhãn "Đã mua hàng" và "Phân loại hàng" **suy ra từ đơn đã giao của chính người viết**, không do người viết tự khai. 1–5 sao, tối đa 5 ảnh, viết nhiều đánh giá cho một sản phẩm.
-
-**Q173. Đánh giá giả, đánh giá xấu được xử lý thế nào?**
-Đánh giá **hiện ngay** khi gửi (không duyệt trước) để khách thấy phản hồi tức thì; ADMIN **ẩn** đánh giá vi phạm kèm lý do (người viết thấy lý do) hoặc hiện lại, và điểm sản phẩm **tính lại ngay**. Điểm sản phẩm chỉ tính từ đánh giá thật. Điểm yếu: không duyệt trước nên đánh giá xấu có thể hiện trong thời gian chờ ADMIN xử lý.
-
-**Q174. Mục "Hỏi đáp" khác đánh giá thế nào?**
-Khách đã đăng nhập đặt câu hỏi (giới hạn mỗi ngày); câu hỏi chỉ hiện **công khai sau khi nhân viên trả lời**; nhân viên cũng ẩn được câu hỏi. Có thông báo nội bộ tới nhân viên khi có câu hỏi mới.
-
-**Q175. Form liên hệ có bị spam được không?**
-Có giới hạn số lần gửi **theo IP và theo email**; tin vào hộp "Liên hệ khách hàng" của nhân viên, có ghi chú xử lý và lý do từ chối.
-
-**Q176. Email đơn hàng gửi thế nào để không làm hỏng đơn?**
-Mọi đổi trạng thái đi qua một điểm ghi lịch sử, phát **sự kiện**; mail chỉ được dựng và gửi **sau khi giao dịch commit**, trên **luồng riêng**: đơn bị huỷ giao dịch thì không gửi mail, mail lỗi thì **không làm hỏng đơn**. Mỗi mail ghi vào `email_log` (đã gửi / thất bại / bỏ qua). Mail chỉ chứa mã đơn, sản phẩm, tiền, nơi nhận ở mức phường / tỉnh hoặc tên cửa hàng, **không có số điện thoại hay địa chỉ chi tiết**.
-
-**Q177. Khách không đăng nhập vẫn xem được đơn qua email, vậy có lộ dữ liệu?**
-Liên kết chứa **mã ngẫu nhiên 64 ký tự** (không đoán được), chỉ mở trang theo dõi công khai với **tiến trình và sản phẩm**, không có thông tin cá nhân. Ai có liên kết xem được: là đánh đổi để khách xem nhanh không cần đăng nhập.
-
-**Q178. Có giới hạn gửi mail để tránh bị lợi dụng không?**
-Có: một địa chỉ nhận tối đa vài chục mail mỗi giờ, để không ai bị làm phiền bằng cách nhập email của họ vào ô liên hệ khi đặt hàng.
-
-**Q179. Thông báo nội bộ (chuông) đến đúng người bằng cách nào?**
-Mỗi thông báo gắn với **chi nhánh** (hoặc chung); nhân viên chỉ thấy thông báo của chi nhánh mình và nhóm chung; mỗi người có trạng thái đã đọc riêng. Loại thông báo: đơn mới, đơn khách huỷ, hàng sắp hết, yêu cầu hậu mãi, phiếu chuyển kho, câu hỏi sản phẩm.
-
-### G9. Phân quyền theo chức năng, báo cáo, nhật ký
-
-**Q180. ADMIN có xử lý đơn hàng được không? Vì sao?**
-**Không**, chỉ **xem và điều phối** (đổi chi nhánh xử lý của đơn đang chờ). Việc xử lý (xác nhận, giao, ghi nhận tiền, trả góp, hậu mãi, liên hệ) thuộc nhân viên và quản lý của chi nhánh. Lý do: **tách quyền** để người quản trị hệ thống không đồng thời là người chạm vào tiền / hàng của từng đơn.
-
-**Q181. Nhân viên chi nhánh A có xem được đơn chi nhánh B không?**
-Không. Backend lọc theo **chi nhánh được gán** của người gọi (đọc từ database) ở mọi truy vấn, không dựa vào việc giao diện ẩn nút. Kiểm tra bằng **ma trận quyền** (gọi hàng chục hành động bằng 5 kiểu người gọi và so với luật).
-
-**Q182. Doanh thu nhân viên có xem được không?**
-Không: STAFF không xem doanh thu; BRANCH_MANAGER xem doanh thu **chi nhánh mình**; ADMIN xem mọi chi nhánh.
-
-**Q183. Doanh thu được tính từ đâu, theo ngày nào?**
-Từ các đơn **đã giao** (doanh thu theo chi nhánh lấy từ đơn đã giao, kể cả khi tiền chuyển khoản về một tài khoản chung). Báo cáo theo chi nhánh, ngày, danh mục, phương thức thanh toán, nhân viên (kèm hoa hồng **1% tổng đơn**), top sản phẩm; xuất Excel. Có giá vốn hàng bán, lợi nhuận gộp, biên lợi nhuận.
-
-**Q184. Hoa hồng nhân viên tính ra sao, có công bằng không?**
-Ghi **lúc đơn được giao** (`SalesRecorder`), cho **nhân viên đã xác nhận đơn**, bằng **1% tổng tiền của đơn** (`app.sales.commission-rate`, mặc định 0,01), lưu trong `sales_records`. Điểm yếu cần nói thẳng: em không thấy mã đảo hoặc sửa hoa hồng khi đơn bị **trả hàng**, nên hoa hồng đã ghi không tự bị trừ (xem Q244).
-
-**Q185. Nhật ký thao tác ghi những gì, có sửa được không?**
-Mọi yêu cầu **ghi dữ liệu thành công** của nhân viên, quản lý và ADMIN thành một dòng: ai (tên, vai trò), lúc nào, làm gì, trên đối tượng nào, IP, **dữ liệu đã gửi (đã che mật khẩu, mã thẻ, CCCD, token)**. Yêu cầu bị từ chối / lỗi và các lần chỉ xem **không** để lại dòng. Chỉ ADMIN xem; nhật ký **chỉ thêm, không có thao tác sửa hay xoá**.
-
-**Q186. Nhật ký có làm chậm yêu cầu không, và nếu ghi nhật ký lỗi thì thao tác có thành công không?**
-Nhật ký ghi bởi một **bộ lọc chạy sau** controller (`AuditLogFilter`): thao tác chính đã xong, và chỉ ghi khi phản hồi là 2xx với yêu cầu POST / PUT / PATCH / DELETE của tài khoản nhân sự. Việc ghi là **đồng bộ** (thêm một lần ghi database cho mỗi yêu cầu ghi dữ liệu nên tốn thêm một chút thời gian) và có bắt lỗi: nếu ghi nhật ký lỗi thì **thao tác chính vẫn thành công** nhưng **dòng nhật ký bị mất**. Đây là điểm yếu cần nói thẳng: nhật ký ưu tiên không chặn nghiệp vụ nên không bảo đảm tuyệt đối "mọi thao tác đều có dấu vết". Hướng cải tiến: ghi trong cùng giao dịch với thao tác, hoặc dùng hàng đợi có thử lại.
-
-**Q187. Đối soát chuyển khoản dùng để làm gì?**
-Là **nhật ký tiền về**: mọi giao dịch ngân hàng gửi webhook được lưu (kể cả giao dịch lạ), với trạng thái khớp / cần xem / không khớp. Giúp phát hiện chuyển thừa, thiếu, sai nội dung, đơn đã huỷ mà vẫn nhận tiền; ADMIN gán thủ công hoặc bỏ qua có lý do.
-
-### G10. Khuyến nghị và trợ lý AI (góc nhìn chức năng)
-
-**Q188. Khuyến nghị "Gợi ý dành cho bạn" lấy dữ liệu từ đâu?**
-Giao diện ghi **hành vi** (xem, bấm, thêm giỏ, mua, thích) về backend; backend lưu vào bảng hành vi và AI Service đọc bảng này để huấn luyện (mỗi ngày) và để tính gợi ý. Khi khách mở trang, giao diện gọi backend, backend gọi **AI Service** (có thời hạn chờ 3 giây); AI trả danh sách sản phẩm kèm **lý do**, backend kiểm sản phẩm còn bán rồi trả về. AI chậm hoặc ngừng thì backend dùng **danh sách dự phòng** để trang không trống.
-
-**Q189. Khách mới chưa có hành vi được gợi ý gì?**
-Được hỏi **bảng hỏi sở thích**: loại sản phẩm (bắt buộc), tầm giá, hãng, nhu cầu và mô tả thêm bằng chữ. Sau khi đăng ký / đăng nhập mà chưa có hành vi và chưa trả lời thì chuyển tới trang trả lời. Khách chưa đăng nhập vẫn trả lời được (lưu ở trình duyệt, gửi kèm yêu cầu). Phần mô tả tự do được **phân tích cục bộ, không gọi LLM**, hiện cho khách xác nhận những gì hệ thống hiểu; còn cụm chưa hiểu thì **không lưu** cho tới khi khách sửa.
-
-**Q190. Nếu khách mô tả "RAM 16GB dưới 20 triệu" mà không có sản phẩm nào khớp thì sao?**
-Hệ thống **không tự nới lỏng yêu cầu**; trả số lượng sản phẩm còn lại sau từng điều kiện (ví dụ "CPU i7: 3 → 1", "GPU RTX 4060: 1 → 0") để khách tự quay lại sửa. Nếu AI không sẵn sàng, backend trả **lỗi 503** thay vì đưa danh sách phổ biến không tuân theo yêu cầu.
-
-**Q191. Mục "Mua kèm" và "Nâng cấp" trên trang sản phẩm khác nhau thế nào?**
-**Mua kèm:** phụ kiện / sản phẩm thường mua cùng (luật cùng đơn, "khách mua A cũng mua B", quan hệ phụ kiện), có lọc tương thích (đúng đời máy, đúng cổng sạc). **Nâng cấp:** bản cao hơn cùng danh mục, giá cao hơn tối đa 30%, không kém ở thông số nào và tốt hơn ít nhất một thông số; mỗi thẻ có **lý do hiển thị**. Số liệu đo (nâng cấp chỉ 7% sản phẩm có gợi ý, mua kèm chưa hơn "bán chạy nhất") có trong `AI_Service/CauHoi.md`; **nên nói thẳng** thay vì để hội đồng tự phát hiện.
-
-**Q192. Chatbot trả lời "đơn hàng của tôi đâu rồi" bằng dữ liệu nào, có xem được đơn người khác không?**
-Chatbot gọi **công cụ** (tra đơn, giỏ, bảo hành…) bằng **chính token của khách**, nên backend vẫn kiểm quyền như một request bình thường; hỏi đơn của người khác thì backend trả 404 và công cụ trả `NOT_FOUND`. Khách chưa đăng nhập hỏi đơn / giỏ thì được mời đăng nhập. Việc **thêm giỏ hoặc huỷ đơn** luôn cần khách **bấm xác nhận**, mô hình không tự thực hiện.
-
-**Q193. Chatbot bịa giá hoặc chính sách thì sao?**
-Lời nhắc hệ thống yêu cầu chỉ dùng dữ liệu từ công cụ / RAG; **giá luôn lấy hiện tại từ backend**, chính sách lấy từ kho tri thức đã mã hoá (RAG). Có bộ kiểm 30 câu tự động (cụm từ bắt buộc / bị cấm + giám khảo LLM). Hạn chế: mô hình ngôn ngữ nhỏ chạy cục bộ nên đôi lúc trả lời chậm hoặc sai; chi tiết ở `AI_Service/CauHoi.md`.
-
-**Q194. Lịch sử chat lưu ở đâu, ai xem được?**
-Hội thoại được lưu để giữ ngữ cảnh; ADMIN có trang **Lịch sử chatbot** để theo dõi chất lượng. Có giới hạn số tin theo tài khoản và theo IP.
-
-### G11. Câu hỏi tình huống ("nếu… thì sao?")
-
-**Q195. Đang giữa lúc đặt hàng thì backend sập, có bị trừ tiền mà không có đơn không?**
-Đặt đơn là **một giao dịch database**: sập giữa chừng thì lui lại, không có đơn nửa vời. Với thanh toán thẻ, đơn được tạo **trước**, rồi mới sang trang Stripe; nên không có chuyện trả tiền mà chưa có đơn, và nếu tiền về sau khi đơn bị huỷ thì khoản chuyển sang chờ hoàn tiền.
-
-**Q196. Redis chết thì chức năng nào hỏng?**
-Cache đọc thì **đọc thẳng database** (chậm hơn nhưng đúng). Nhưng **làm mới token** và **giới hạn tốc độ / khoá đăng nhập** phụ thuộc Redis nên refresh lỗi; khách phải đăng nhập lại khi access token hết hạn (đã nêu ở Q105).
-
-**Q197. AI Service chết thì cửa hàng còn bán được không?**
-Còn. Mua bán, thanh toán, kho không phụ thuộc AI. Khuyến nghị dùng danh sách dự phòng; chatbot báo tạm ngưng (503). Riêng chức năng cần AI như xem trước yêu cầu trong bảng hỏi sở thích sẽ báo lỗi.
-
-**Q198. Khách đổi địa chỉ / số điện thoại sau khi đặt thì đơn có đổi theo không?**
-Không. Đơn **chụp** thông tin người nhận tại lúc đặt (`recipientName`, `shippingAddress`…); đổi hồ sơ sau đó không ảnh hưởng đơn đã đặt. Giống giá: đơn là bản chốt tại thời điểm đặt.
-
-**Q199. Sản phẩm bị xoá hoặc đổi giá sau khi đã có đơn thì lịch sử đơn thế nào?**
-Dòng đơn lưu **giá và số lượng lúc đặt** nên đổi giá sau đó không làm đổi đơn cũ; sản phẩm đã có đơn thì nên **ngừng bán** thay vì xoá. Người dùng bị **xoá mềm**, không xoá cứng, nên đơn và nhật ký không mất chủ.
-
-**Q200. Nhân viên nghỉ việc thì đơn họ đã xử lý và quyền của họ ra sao?**
-Cho nghỉ thì **thu hồi phiên đăng nhập** ngay (theo quy tắc chung của hệ thống) và giữ lại hồ sơ cùng lịch sử phân công; nhật ký thao tác và hoa hồng vẫn gắn tên họ.
-
-**Q201. Một chi nhánh đóng cửa thì đơn và tồn kho ở đó thế nào?**
-Chi nhánh đóng không còn được chọn khi gán đơn; tồn kho còn lại cần **chuyển kho** sang chi nhánh khác. Đơn `PENDING` của chi nhánh đó ADMIN **đổi chi nhánh xử lý** được (đây chính là lý do ADMIN có quyền điều phối).
-
-**Q202. Khách bị khoá tài khoản đang có đơn thì sao?**
-Khoá thu hồi phiên đăng nhập nên khách không thao tác tiếp được; đơn đã đặt vẫn được nhân viên xử lý bình thường; email theo dõi đơn vẫn mở được vì không cần đăng nhập.
-
-**Q203. Chức năng nào em tự đánh giá là yếu nhất, nếu cho thêm một tuần thì sửa gì?**
-Nên trả lời thẳng: (1) **chưa có tác vụ tự huỷ đơn chưa thanh toán quá hạn**, và **đăng ký thường chưa xác minh email**; (2) hoàn tiền vẫn **làm tay ngoài hệ thống**, chưa nối ngân hàng; (3) đối tác trả góp và ngân hàng chuyển khoản là **mô phỏng / trình diễn**; (4) **một đơn không tách được** khi các chi nhánh mỗi nơi chỉ có một phần hàng; (5) đặt hàng không giữ hàng nên người đặt sau có thể thấy hết hàng lúc xác nhận, và "chi nhánh gần nhất" chỉ **so khớp chữ quận / thành phố**, chưa dùng bản đồ; (6) nâng cấp chỉ 7% sản phẩm có gợi ý và mua kèm chưa hơn bán chạy trên dữ liệu mô phỏng.
-
-**Q204. Làm sao chứng minh các chức năng trên chạy đúng?**
-**922 test** backend (đơn vị và tích hợp với database thật qua MockMvc) bao gồm xác thực, phân quyền, giỏ hàng, đơn hàng, thanh toán, trả góp, tồn kho, khuyến mãi, hậu mãi, đánh giá, báo cáo, nhập Excel, cache và giới hạn tốc độ; kịch bản trình duyệt tự động cho từng khu vực; **ma trận quyền** so 5 kiểu người gọi với luật. Nên mở sẵn một luồng chạy thật để demo: đặt đơn chuyển khoản → giả lập tiền về → xác nhận → giao → in hoá đơn.
-
-### G12. Checklist "em xin phép mở mã nguồn" (đọc lại trước ngày bảo vệ)
-
-Các câu trên có chỗ em chủ động ghi "mở file kiểm lại" vì chưa xác minh hết trong mã; nên đọc các file sau để trả lời chắc chắn:
-
-| Câu hỏi hội đồng có thể hỏi | File cần đọc |
+| 1 | Khách thêm vào giỏ (`POST /cart/items`), server tính giá, combo | Khách bỏ máy và ốp lưng vào giỏ, thấy giá đã giảm combo |
+| 2 | `POST /orders`: khoá giỏ, chọn chi nhánh, tạo đơn `PENDING`, tính tiền, tạo khoản thanh toán `PENDING`, xoá giỏ, phát mail "đã đặt" sau commit | Khách bấm Đặt hàng; cửa hàng ghi đơn, chọn cửa hàng gần nhất còn đủ hàng, gửi email xác nhận |
+| 3 | Trang QR với mã `DH` + 8 số | Khách quét mã QR để chuyển tiền |
+| 4 | Webhook ngân hàng → khớp mã và số tiền → `PAID`, tích điểm, mail "đã nhận thanh toán" | Ngân hàng báo có tiền, đơn tự chuyển sang "đã thanh toán" |
+| 5 | Nhân viên `PATCH …/status` → `CONFIRMED`: chốt giá vốn, trừ kho, ghi sổ kho `OUT` | Nhân viên xác nhận, hàng được giữ ra khỏi kho |
+| 6 | → `SHIPPING` kèm mã vận đơn, mail "đang giao" | Hàng giao đi, khách nhận email kèm link theo dõi |
+| 7 | → `DELIVERED`: phát phiếu bảo hành, ghi hoa hồng; doanh thu tính từ đây | Giao xong: khách có phiếu bảo hành, nhân viên có hoa hồng, đơn tính vào doanh thu |
+| 8 | Khách đánh giá có nhãn "Đã mua hàng"; trong 7 ngày có thể gửi yêu cầu trả hàng | Khách chấm sao, hoặc trả máy trong 7 ngày nếu không ưng |
+
+#### C18b. Một đơn bị huỷ sau khi đã xác nhận
+
+| Nói kỹ thuật | Nói đời thường |
 |---|---|
-| Hoa hồng ghi lúc nào, cho ai (Q184, Q243) | `service/impl/order/SalesRecorder.java` (đã kiểm: ghi lúc giao cho người xác nhận, không bị đảo khi trả hàng) |
-| Nhập kho từ Excel có "tất cả hoặc không" như nhập sản phẩm không (Q161) | `service/excel`, `service/impl/inventory` |
-| Tìm kiếm sản phẩm khớp theo những trường nào (Q135) | `repository/product/ProductFilterSpecifications.java` |
+| `CONFIRMED → CANCELLED`: khoá đơn, hoàn kho đúng các dòng `OUT` bằng dòng `RETURN` về đúng chi nhánh, khoản `PAID → REFUND_PENDING`, trả lượt voucher, hoàn điểm đã dùng và trừ điểm đã tích, mail "đã huỷ" | Hàng được cất lại kho, mã giảm giá và điểm trả lại khách, tiền của khách được ghi "chờ hoàn" để nhân viên chuyển lại bằng tay |
 
-Các câu đã **kiểm trong mã** và trả lời chắc được: không có tác vụ tự huỷ đơn quá hạn (Q125); quên mật khẩu không lộ email tồn tại và token chỉ lưu bản băm trong Redis (Q128); đăng ký thường không xác minh email (Q130); voucher khoá dòng khi dùng lượt cuối (Q144); nhật ký ghi đồng bộ sau thao tác và lỗi ghi bị bỏ qua (Q186).
+#### C18c. Một yêu cầu trả hàng
+
+| Nói kỹ thuật | Nói đời thường |
+|---|---|
+| Kiểm `deliveredAt` trong 7 ngày → nhân viên duyệt → nhận hàng, chọn món bán lại được để cộng kho (`RETURN`) → hoàn đúng số đã trả, hoàn điểm đã dùng, trừ điểm đã tích; hoàn tiền trừ vào doanh thu kỳ hoàn tất | Khách trả máy trong 7 ngày, nhân viên kiểm máy còn tốt thì nhập lại kho rồi trả lại đúng số tiền khách đã bỏ ra |
 
 ---
 
-## H. Câu hỏi về chức năng khu nội bộ (nhân viên, quản lý chi nhánh, ADMIN)
+### C19. Những điểm yếu chung của nghiệp vụ (nên tự nói trước)
 
-Phần này tiếp nối phần G nhưng hỏi về **khu nội bộ**: ai làm được gì, thao tác chạm vào dữ liệu nào, quyền được kiểm ở đâu, và việc gì tự chạy phía sau. Cách trả lời nên theo thứ tự: (1) vai trò nào được làm, (2) backend kiểm quyền và phạm vi chi nhánh thế nào, (3) ghi vào bảng nào, (4) việc phụ tự chạy (email, thông báo, nhật ký, sổ kho), (5) làm sai thì bị chặn ra sao.
+1. **Chưa nối dịch vụ thật:** hoàn tiền (làm tay), vận chuyển (chỉ có mã vận đơn), trả góp (đối tác mô phỏng), ngân hàng (webhook kiểu SePay, có chế độ giả lập), Stripe (chỉ khoá thử).
+2. **Thiếu tác vụ tự động** (chỉ có 2 `@Scheduled`): không tự huỷ đơn chuyển khoản / thẻ treo, không nhắc phiếu chuyển kho, không nhắc đơn `SHIPPING` quá lâu.
+3. **Đặt hàng không giữ hàng, không tách đơn;** "gần nhất" chỉ khớp chữ quận / thành phố.
+4. **Đăng ký thường không xác minh email.**
+5. **Hoa hồng không bị đảo khi trả hàng;** nhật ký thao tác có thể mất dòng và không ghi lượt xem.
+6. **Khuyến nghị** nâng cấp / mua kèm chưa hơn đường cơ sở trên dữ liệu mô phỏng.
+7. **Chưa có xác thực hai lớp cho ADMIN;** khôi phục ADMIN duy nhất phải qua vận hành.
 
-> Các câu dưới lấy từ [readme.md](readme.md) mục 2–4 và từ mã nguồn (`StoreAccessGuard`, `AdminOrderServiceImpl`, `OrderStockLifecycle`, `OrderPaymentLifecycle`, `SalesRecorder`, `EmployeeHiringServiceImpl`, `AdminUserServiceImpl`, `ReportServiceImpl`, `AuditLogFilter`). Chỗ nào ghi "cần mở file…" là chỗ em chưa xác minh hết trong mã.
 
-### H0. Khuôn trả lời: một thao tác nội bộ đi qua đâu
+---
 
-```
-Nhân viên bấm "Xác nhận đơn" ở trang Đơn hàng
-  → frontend: PATCH trạng thái đơn (kèm access token)
-  → bộ lọc bảo mật: giải token, nạp vai trò + chi nhánh được gán TỪ DATABASE
-  → StoreAccessGuard.processingScope: ADMIN bị chặn (chỉ xem); STAFF / quản lý chỉ vào đơn của chi nhánh mình
-  → khoá đơn (SELECT … FOR UPDATE) → kiểm luồng trạng thái hợp lệ
-  → xác nhận: kiểm đã thanh toán / trả góp đã duyệt → chốt giá vốn từng dòng → khoá tồn kho → trừ kho + ghi sổ kho (OUT)
-  → ghi lịch sử trạng thái → phát sự kiện (email, thông báo cho chi nhánh)
-  → sau khi phản hồi 2xx: bộ lọc nhật ký ghi một dòng (ai, làm gì, IP, dữ liệu đã che)
-```
+### C20. Nghiệp vụ con (tách nhỏ từ các nhóm C1–C17)
 
-### H1. Phạm vi quyền: STAFF, BRANCH_MANAGER, ADMIN
+Các nhóm C1–C17 gộp nhiều việc nhỏ. Phần này tách từng việc thành một nghiệp vụ riêng, mỗi việc có hai cách nói. Mã tham chiếu (ví dụ "thuộc C3") cho biết nhóm cha.
 
-**Q205. Nhân viên chi nhánh A có xem hoặc sửa được đơn chi nhánh B không, kiểm ở đâu?**
-Không. `StoreAccessGuard` đọc vai trò và **phân công chi nhánh hiện tại** (`employee_assignments`, bản ghi chưa kết thúc) từ database ở mỗi request; STAFF và quản lý chỉ vào được đơn của chi nhánh đó, ngoài ra trả 403 `ACCESS_DENIED`. Nhân viên **chưa được gán chi nhánh** thì 403 `NO_ACTIVE_STORE_ASSIGNMENT`. Nghĩa là giao diện ẩn nút chỉ là tiện lợi; chặn thật nằm ở backend.
+#### Nhóm tài khoản (thuộc C1)
 
-**Q206. ADMIN vào trang Đơn hàng thì làm được gì?**
-Xem mọi đơn và **đổi chi nhánh xử lý** của đơn `PENDING`. Mọi thao tác xử lý (đổi trạng thái, ghi nhận tiền, hoàn tiền, trả góp, hậu mãi, liên hệ) bị chặn bằng 403 `ADMIN_READ_ONLY`, **kể cả khi tài khoản đó đồng thời có quyền STAFF**. Lý do: tách quyền điều hành khỏi quyền chạm vào tiền và hàng.
+**C20.1. Đăng ký tài khoản khách**
+- *Kỹ thuật:* `POST /auth/register` → chuẩn hoá email, kiểm trùng email / tên đăng nhập, băm mật khẩu, tạo `users` + `user_roles` (CUSTOMER) + `customer_profiles` (điểm 0, hạng `MEMBER`). Giới hạn theo IP (Redis `ratelimit:…`, mặc định 10 lần / giờ). **Không xác minh email** (nói thẳng).
+- *Đời thường:* khách điền email, tên, mật khẩu là có tài khoản và thẻ thành viên bậc thấp nhất. Một người không tạo hàng loạt tài khoản từ một máy được.
 
-**Q207. Quản lý chi nhánh khác nhân viên ở điểm nào?**
-Giống nhân viên về xử lý đơn / kho / hậu mãi trong chi nhánh mình, **thêm** xem doanh thu và báo cáo của chi nhánh mình và quản lý nhân viên chi nhánh mình (tuyển STAFF, sửa hồ sơ, cho nghỉ). Báo cáo xác định bằng **vai trò** chứ không bằng nhãn chức danh; nhân viên thường xem báo cáo bị 403.
+**C20.2. Đăng nhập, làm mới phiên, đăng xuất**
+- *Kỹ thuật:* `POST /auth/login` trả access token JWT 30 phút và refresh token 7 ngày (lưu băm SHA-256 trong Redis); `POST /auth/refresh` đổi token, token cũ bị `GETDEL`; `POST /auth/logout` xoá token. Sai mật khẩu 5 lần trong 15 phút thì khoá 15 phút.
+- *Đời thường:* đăng nhập như quẹt thẻ vào cửa; thẻ tạm có hạn nửa tiếng và tự gia hạn êm; bấm đăng xuất thì thẻ bị huỷ ngay.
 
-**Q208. Một nhân viên chuyển sang chi nhánh khác thì đơn cũ và quyền cũ ra sao?**
-ADMIN gán nhân viên sang chi nhánh mới: phân công cũ **kết thúc**, phân công mới mở (lịch sử phân công được giữ), và **phiên đăng nhập bị thu hồi** để quyền mới có hiệu lực ngay. Từ đó họ không còn thấy đơn chi nhánh cũ. Đơn họ đã xác nhận vẫn gắn tên họ trong lịch sử trạng thái và nhật ký.
+**C20.3. Đăng nhập bằng Google**
+- *Kỹ thuật:* backend xác minh ID token (chữ ký RS256, issuer, audience, hạn); chỉ gắn vào tài khoản cùng email khi Google đã xác minh email (`users.google_sub` unique); nhân sự không dùng được.
+- *Đời thường:* bấm "Đăng nhập bằng Google", cửa hàng nhờ Google xác nhận "đúng người này" rồi cho vào, khỏi nhớ mật khẩu.
 
-**Q209. Làm sao biết quyền đang đúng, ví dụ nhân viên không gọi được API doanh thu bằng Postman?**
-Quyền kiểm ở backend theo dữ liệu, không theo token; có **ma trận quyền** tự động gọi hàng chục hành động bằng 5 kiểu người gọi (chưa đăng nhập, khách, nhân viên, quản lý, ADMIN) và so với luật. Nên mở sẵn một lần chạy ma trận quyền để cho hội đồng xem.
+**C20.4. Quên mật khẩu**
+- *Kỹ thuật:* token ngẫu nhiên, lưu băm trong Redis 30 phút, dùng một lần; đặt lại xong thì thu hồi mọi phiên; phản hồi luôn như nhau dù email có tồn tại hay không; giới hạn số yêu cầu mỗi giờ cho mỗi email; chỉ tài khoản khách.
+- *Đời thường:* quên mật khẩu thì nhận email có đường link hiệu lực nửa tiếng; bấm vào, đặt mật khẩu mới, mọi máy khác tự đăng xuất.
 
-**Q210. Nếu tài khoản nhân viên bị lộ mật khẩu thì thiệt hại tối đa là gì?**
-Chỉ trong **chi nhánh của họ** (đơn, kho, hậu mãi của chi nhánh), không xem doanh thu, không đụng sản phẩm / giá / khuyến mãi (việc của ADMIN). Mọi thao tác ghi dữ liệu của họ có **nhật ký** (ai, giờ, IP, dữ liệu đã che), ADMIN khoá tài khoản thì phiên bị thu hồi ngay.
+**C20.5. Mật khẩu tạm của nhân sự**
+- *Kỹ thuật:* `users.must_change_password`, `password_expires_at` (7 ngày); lần đầu đăng nhập bị buộc đổi; tạo ADMIN thì mật khẩu ngẫu nhiên hiện một lần.
+- *Đời thường:* nhân viên mới nhận mật khẩu tạm như chìa khoá mượn, phải đổi sang chìa riêng ngay lần đầu, không đổi thì hết hạn.
 
-### H2. Xử lý đơn hàng
+**C20.6. Hồ sơ, đổi mật khẩu, ảnh đại diện**
+- *Kỹ thuật:* `GET/PUT /users/me`, `/users/me/profile` (địa chỉ mặc định ở `customer_profiles`), `PUT /users/me/password` (thu hồi phiên), `POST /uploads/avatar` (Cloudinary nếu có khoá, cắt vuông quanh khuôn mặt, xoá ảnh cũ; không thì lưu trên máy chủ). Tài khoản chỉ dùng được ảnh do chính hệ thống lưu.
+- *Đời thường:* khách tự sửa thông tin, đổi mật khẩu, đổi ảnh đại diện; địa chỉ đã lưu được điền sẵn khi mua.
 
-**Q211. Nhân viên đổi trạng thái đơn thì hệ thống làm gì ở từng trạng thái?**
-Khoá đơn (`FOR UPDATE`, nên nhân viên và khách huỷ cùng lúc cũng không đè nhau), kiểm bước chuyển hợp lệ (`canMoveTo`), rồi:
-- **→ CONFIRMED:** kiểm đã thanh toán (chuyển khoản / thẻ) hoặc trả góp đã được đối tác duyệt; **chốt giá vốn** từng dòng; khoá tồn kho và trừ kho theo chi nhánh, ghi sổ kho `OUT`; có thể tạo cảnh báo sắp hết hàng.
-- **→ DELIVERED:** ghi `deliveredAt`; COD thì khoản thanh toán thành `PAID` và tích điểm; **phát hành phiếu bảo hành**; **ghi bản ghi doanh số và hoa hồng**.
-- **→ CANCELLED:** ghi `cancelledAt`; xử lý khoản thanh toán (chờ → huỷ, đã trả → chờ hoàn); hoàn kho đúng số đã trừ; trả lượt voucher; hoàn điểm.
-- Mọi bước đều ghi **lịch sử trạng thái** (ai, lúc nào) và phát sự kiện gửi email.
+#### Nhóm sản phẩm và duyệt hàng (thuộc C2)
 
-**Q212. Nhân viên có thể nhảy trạng thái (PENDING thẳng sang DELIVERED) không?**
-Không: `canMoveTo` chỉ cho luồng `PENDING → CONFIRMED → SHIPPING → DELIVERED` và `CANCELLED` từ `PENDING` / `CONFIRMED`; sai thì lỗi `INVALID_ORDER_STATUS`. Lặp lại cùng trạng thái chỉ dùng để cập nhật mã vận đơn.
+**C20.7. Lọc và tìm sản phẩm**
+- *Kỹ thuật:* tab danh mục, thương hiệu, khoảng giá, từ khoá, phân trang; lọc thông số theo danh mục (`product_filter_values`, `category_attributes`) và theo nhu cầu (`needs`, `product_needs`); gợi ý tìm kiếm có giới hạn theo IP (`ratelimit:suggest:`).
+- *Đời thường:* khách thu hẹp từ hàng nghìn món xuống vài món hợp: "điện thoại Samsung, 10–15 triệu, 8GB RAM" hoặc "máy học tập – văn phòng".
 
-**Q213. Mã vận đơn nhập ở đâu, có kiểm gì không?**
-Nhập kèm khi đổi trạng thái (trường `trackingNumber`), cắt khoảng trắng, để trống thì xoá mã. Hệ thống **chưa kết nối đơn vị vận chuyển**: mã chỉ để khách và nhân viên tra, không tự cập nhật trạng thái giao.
+**C20.8. Phiên bản và màu sắc**
+- *Kỹ thuật:* `product_variants` (bộ nhớ, RAM, màu, giá, tồn); `product_images.color` để ảnh đổi theo màu được chọn; thông số riêng phiên bản (`product_specifications.variant_id`).
+- *Đời thường:* chọn màu đỏ thì ảnh đổi sang máy màu đỏ; chọn bản 256GB thì giá đổi theo.
 
-**Q214. Hai nhân viên cùng bấm xác nhận một đơn thì sao?**
-Đơn bị khoá khi xử lý nên hai yêu cầu xếp hàng; yêu cầu thứ hai thấy đơn đã `CONFIRMED` nên bị từ chối vì bước chuyển không hợp lệ, không trừ kho hai lần.
+**C20.9. So sánh sản phẩm**
+- *Kỹ thuật:* tối đa 4 sản phẩm cùng danh mục; bảng giá (đánh dấu rẻ nhất), thương hiệu, đánh giá, bảo hành, tồn kho, thông số; tô nổi dòng khác nhau, có chế độ chỉ hiện điểm khác nhau.
+- *Đời thường:* bày bốn chiếc máy cạnh nhau để thấy ngay chiếc nào hơn ở đâu.
 
-**Q215. ADMIN đổi chi nhánh của đơn trong trường hợp nào?**
-Chỉ đơn **`PENDING`** (đơn đã xác nhận đã trừ kho nên không đổi), chi nhánh mới phải **đang mở**. Dùng khi chi nhánh cũ báo `INSUFFICIENT_STOCK` lúc xác nhận. Với đơn nhận tại cửa hàng, địa chỉ nhận **đi theo chi nhánh mới** để khách thấy nơi lấy hàng đúng.
+**C20.10. Yêu thích và báo giảm giá**
+- *Kỹ thuật:* `wishlist_items` (unique `(user_id, product_id)`) lưu `price_at_add`, `last_alert_price`; `WishlistPriceAlertJob` mỗi giờ so giá hiện tại (đã tính khuyến mãi), giảm thì gom vào một email rồi hạ mốc, tăng lại thì nâng mốc.
+- *Đời thường:* thả tim món thích, khi món đó rẻ đi cửa hàng nhắn email báo ngay.
 
-**Q216. Đơn giao tận nhà có in được phiếu giao hàng và hoá đơn không?**
-Có. Nhân viên in **hoá đơn** và **phiếu giao hàng** từ trang Đơn hàng; phiếu giao của đơn COD có **số tiền cần thu** khi giao. Khách có thể ghi thông tin xuất hoá đơn công ty (tên, mã số thuế, địa chỉ) ở trang thanh toán.
+**C20.11. Sản phẩm đã xem**
+- *Kỹ thuật:* lưu ở trình duyệt, tối đa 10, hiện giá mới nhất; không đồng bộ giữa máy. Hành vi xem / bấm gửi về `user_interactions` khi đã đăng nhập.
+- *Đời thường:* trang chủ nhớ giùm những món khách vừa mở để xem lại; máy khác thì không có.
 
-**Q217. Nhân viên ghi nhận "đã nhận tiền" thủ công khi nào, có rủi ro gì?**
-Dùng khi tiền đã về mà webhook không khớp (hoặc ở chế độ trình diễn). Hệ thống ghi **ai xác nhận và lúc nào**, kèm mã giao dịch; chỉ khoản đang `PENDING` mới xác nhận được, nên không xác nhận hai lần. Rủi ro: nhân viên xác nhận khống; giảm bằng nhật ký thao tác và trang Đối soát cho ADMIN so tiền về thật với đơn.
+**C20.12. Hỏi đáp sản phẩm**
+- *Kỹ thuật:* `product_questions` (khách đã đăng nhập, giới hạn mỗi ngày); chỉ hiện công khai khi đã có trả lời và không bị ẩn; nhân viên trả lời hoặc ẩn; thông báo nội bộ khi có câu hỏi mới.
+- *Đời thường:* khách hỏi "máy này có sạc nhanh không", nhân viên trả lời rồi câu hỏi mới hiện cho mọi người xem.
 
-**Q218. Hoàn tiền thực hiện thế nào ở khu nội bộ?**
-Khoản `REFUND_PENDING` hiện cho nhân viên; sau khi họ hoàn tiền **ngoài hệ thống** (chuyển khoản trả khách), bấm xác nhận để ghi người làm và giờ. Hệ thống không tự chuyển tiền. Khoản chỉ được xác nhận hoàn khi đang đúng trạng thái chờ hoàn.
+**C20.13. Báo khi có hàng lại**
+- *Kỹ thuật:* `stock_subscriptions` (unique `(user_id, variant_id)`); chỉ mở khi phiên bản hết hàng ở mọi chi nhánh; `StockAlertJob` mỗi 10 phút gửi một email rồi xoá đăng ký.
+- *Đời thường:* món hết hàng thì khách để lại "báo tôi", có hàng là nhận email, khỏi canh trang web.
 
-### H3. Trả góp (khu nội bộ)
+**C20.14. Trang chính sách và SEO**
+- *Kỹ thuật:* `content_pages` (slug, tiêu đề, nội dung HTML, `is_published`); `robots.txt`, sitemap, thẻ SEO và JSON-LD cho sản phẩm.
+- *Đời thường:* các trang giới thiệu, điều khoản, chính sách bảo hành do cửa hàng soạn sẵn; Google dễ tìm thấy sản phẩm.
 
-**Q219. Hồ sơ trả góp do ai xét, nhân viên làm gì?**
-**Đối tác** xét hồ sơ (ở đây mô phỏng, trả lời qua cổng chung). Nhân viên **theo dõi** hồ sơ của chi nhánh mình và xem đối tác đang xét. Có "bảng điều khiển đối tác" cho nhân viên **trả lời thay đối tác mô phỏng** (duyệt hoặc từ chối kèm lý do), nhưng chỉ khi bật chế độ trình diễn (tắt thì lỗi `SIMULATOR_DISABLED`); với đối tác thật, kết quả đến qua webhook. Duyệt thì đơn coi như đã thanh toán và mới xác nhận được.
+#### Nhóm giá và ưu đãi (thuộc C3)
 
-**Q220. Phí đối tác và số tiền thực nhận tính khi nào, ai chỉnh được?**
-**Lúc đối tác duyệt**, hệ thống chốt `feePercent`, `feeAmount`, `netAmount` theo bảng phí của đối tác và kỳ hạn (3 / 6 / 9 / 12 tháng); sau đó đổi bảng phí **không làm đổi** hồ sơ đã chốt. ADMIN chỉnh điều kiện và bảng phí từng đối tác. Số thực nhận = giá trị đơn trừ phí; cửa hàng nhận sau khi giao hàng và đối tác chuyển tiền.
+**C20.15. Khuyến mãi theo đợt**
+- *Kỹ thuật:* `promotions` + `promotion_products` (mức riêng từng sản phẩm); check thời gian (`end_date > start_date`), % không quá 100; lấy giá thấp hơn giữa giảm thủ công và khuyến mãi, không cộng dồn. Flash sale trang chủ chỉ hiện sản phẩm đang khuyến mãi thật.
+- *Đời thường:* "giảm 10% tuần này cho dòng máy A": hết hạn thì giá tự trở lại như cũ.
 
-**Q221. "Ghi nhận khi đối tác chuyển tiền" để làm gì?**
-Chuyển hồ sơ sang `SETTLED` (đối tác đã trả cửa hàng). Chỉ từ lúc đó huỷ đơn mới phát sinh khoản **phải hoàn** (`REFUND_PENDING`); trước đó huỷ chỉ là rút hồ sơ, không có tiền để hoàn.
+**C20.16. Combo mua kèm**
+- *Kỹ thuật:* `combos`, `combo_items` (PERCENT hoặc AMOUNT), `order_combos` (chụp tên combo); tự áp khi giỏ đủ món, bỏ món chính thì món kèm về giá thường; mỗi sản phẩm chính một món kèm cùng loại; trang Combo gợi ý món kèm từ quan hệ "thường mua cùng".
+- *Đời thường:* mua máy kèm ốp lưng và kính cường lực thì ốp và kính được giảm giá, giỏ tự tính.
 
-**Q222. Hồ sơ bị từ chối thì khách làm gì?**
-Gửi lại cho đối tác khác (hồ sơ được nộp lại) hoặc đổi cách thanh toán. Nhân viên thấy trạng thái và lý do từ chối.
+**C20.17. Voucher**
+- *Kỹ thuật:* `vouchers` (`discount_percent`, `max_discount`, `min_order_amount`, `usage_limit`, `per_customer_limit`), `voucher_categories`, `voucher_usages` (`released_at` khi trả lượt); khoá dòng khi dùng; đã từng dùng thì không xoá.
+- *Đời thường:* nhập mã giảm 10% cho đơn từ 5 triệu; mã hết lượt hoặc chưa đủ điều kiện sẽ báo rõ lý do.
 
-### H4. Kho: tồn kho, nhập hàng, chuyển kho
+**C20.18. Dùng điểm khi thanh toán**
+- *Kỹ thuật:* chọn số điểm ở trang đặt hàng; 1 điểm = 1.000đ, tối đa 10% giá trị hàng sau voucher; ghi `orders.points_used`, `points_discount`, `loyalty_transactions` (`REDEEM`).
+- *Đời thường:* đổi điểm tích lũy thành tiền để trừ vào đơn, nhưng không quá một phần mười giá trị hàng.
 
-**Q223. Nhân viên nhập kho bằng cách nào, có sửa số tồn trực tiếp được không?**
-Nhập kho qua **phiếu nhập** (nhà cung cấp, phiên bản, số lượng, giá nhập). Phiếu nháp sửa / huỷ tự do; chỉ khi **hoàn tất** mới cộng tồn kho, ghi sổ kho kèm mã phiếu và cập nhật **giá vốn bình quân gia quyền**. Mục tiêu là mọi thay đổi tồn đều có chứng từ và dòng sổ kho, không có chỗ "gõ số tồn".
+**C20.19. Phí giao hàng theo tỉnh**
+- *Kỹ thuật:* `shipping_fee_rules` (unique theo tên tỉnh không phân biệt hoa thường); mặc định 30.000đ; 0đ = miễn phí tỉnh đó; nhận tại cửa hàng miễn phí; checkout làm mới phí khi chọn tỉnh, định kỳ 30 giây và kiểm lại trước khi gửi; đơn đã đặt giữ nguyên phí.
+- *Đời thường:* chọn tỉnh nào thì thấy ngay tiền ship của tỉnh đó; đặt xong rồi thì cửa hàng đổi bảng phí cũng không ảnh hưởng.
 
-**Q224. Giá vốn bình quân được tính thế nào, ví dụ?**
-Giá vốn mới = (tồn hiện có × giá vốn cũ + số nhập × giá nhập) ÷ (tồn hiện có + số nhập), tính trên **tồn của mọi chi nhánh**. Ví dụ tồn 10 giá vốn 10 triệu, nhập thêm 10 giá 12 triệu → giá vốn mới 11 triệu. Khi đơn được **xác nhận**, giá vốn của từng dòng được chốt để lợi nhuận đơn đó không đổi về sau.
+#### Nhóm đặt hàng (thuộc C4, C5)
 
-**Q225. Nhà cung cấp có xoá được không?**
-Chỉ ADMIN quản lý. **Không xoá được nhà cung cấp đã có phiếu**, chỉ chuyển sang "ngừng hợp tác" để giữ nguyên chứng từ cũ.
+**C20.20. Nhận hàng tại cửa hàng hay giao tận nhà**
+- *Kỹ thuật:* `orders.delivery_type` (`HOME_DELIVERY` / `PICKUP`); giao tận nhà cần địa chỉ (tỉnh, phường, địa chỉ chi tiết), nhận tại cửa hàng cần chọn cửa hàng và miễn phí; ADMIN đổi chi nhánh đơn `PICKUP` thì địa chỉ nhận đi theo chi nhánh mới.
+- *Đời thường:* khách chọn ship về nhà (có phí) hoặc tự đến cửa hàng lấy (miễn phí).
 
-**Q226. Chuyển kho giữa hai chi nhánh: quyền và luồng ra sao?**
-Chi nhánh **gửi** lập phiếu (nháp chỉ chi nhánh gửi thấy) → **gửi hàng** (tồn chi nhánh gửi giảm ngay; không đủ hàng thì không gửi và báo từng dòng thiếu) → chi nhánh **nhận** xác nhận (tồn chi nhánh nhận tăng). Huỷ phiếu đang chuyển trả hàng về chi nhánh gửi. ADMIN làm được mọi bước. Sổ kho ghi loại chuyển đi / chuyển đến, **không tính là hàng nhập** nên giá vốn không bị méo.
+**C20.21. Gán chi nhánh xử lý đơn**
+- *Kỹ thuật:* `NearestStoreResolver` chấm điểm khớp chữ quận / thành phố, chỉ xét chi nhánh đang mở và đủ hàng cho cả đơn; không đủ thì `OUT_OF_STOCK`.
+- *Đời thường:* cửa hàng tự chọn chi nhánh gần địa chỉ giao và còn đủ hàng để xử lý đơn.
 
-**Q227. Nếu chi nhánh nhận không bao giờ bấm xác nhận thì hàng treo mãi?**
-Có thể, vì phiếu ở trạng thái đang chuyển cho tới khi có người xác nhận hoặc huỷ. Em chưa thấy tác vụ nhắc hoặc tự đóng phiếu quá hạn. Đây là điểm yếu: nên có nhắc việc / cảnh báo phiếu quá hạn.
+**C20.22. Thông tin xuất hoá đơn công ty**
+- *Kỹ thuật:* `orders.invoice_company`, `invoice_tax_code`, `invoice_address` (tuỳ chọn); khách in hoá đơn đơn mình, nhân viên in hoá đơn và phiếu giao hàng.
+- *Đời thường:* khách mua cho công ty điền tên, mã số thuế để xuất hoá đơn; phiếu giao hàng ghi sẵn số tiền cần thu nếu trả khi nhận.
 
-**Q228. Cảnh báo sắp hết hàng được tạo khi nào, gửi cho ai?**
-Khi xác nhận đơn trừ kho, hệ thống so tồn **trước và sau** và tạo thông báo nội bộ tới nhân viên của chi nhánh đó; trang Tồn kho hiện cảnh báo sắp hết / hết hàng. Tác vụ định kỳ mỗi 10 phút là **email báo khách khi có hàng lại**, không phải cảnh báo nội bộ.
+**C20.23. Theo dõi đơn không cần đăng nhập**
+- *Kỹ thuật:* `orders.tracking_token` (64 ký tự ngẫu nhiên, unique) nằm trong liên kết email; trang công khai chỉ hiện tiến trình và sản phẩm.
+- *Đời thường:* bấm vào link trong email là thấy đơn đang ở đâu, không cần mật khẩu.
 
-**Q229. Nhập kho từ Excel có an toàn không?**
-Có chức năng nhập kho từ Excel ở trang Tồn kho; nhập **sản phẩm** từ Excel thì kiểm trước toàn bộ file và có lỗi thì không ghi gì. Với nhập kho, cần mở `StockImportService` để khẳng định có cùng cơ chế "tất cả hoặc không" và mỗi dòng có ghi sổ kho.
+**C20.24. Mua lại đơn cũ**
+- *Kỹ thuật:* `OrderReorderService` thêm sản phẩm của đơn đã giao hoặc đã huỷ vào giỏ với **giá hiện tại**, báo món nào không còn bán.
+- *Đời thường:* một cú bấm để mua lại bộ đồ cũ, giá là giá hôm nay.
 
-### H5. Hậu mãi (khu nội bộ)
+**C20.25. Khách tự huỷ đơn**
+- *Kỹ thuật:* chỉ khi `PENDING` (`POST /orders/{id}/cancel`); đơn chuyển khoản đã trả phải kèm tài khoản nhận hoàn (`REFUND_ACCOUNT_REQUIRED`); trả voucher, hoàn điểm, mail "đã huỷ".
+- *Đời thường:* chưa xác nhận thì khách tự bỏ đơn được; đã trả tiền thì cho biết số tài khoản để cửa hàng chuyển lại.
 
-**Q230. Nhân viên xử lý yêu cầu bảo hành, bảo trì, trả hàng thế nào?**
-Có ba hộp việc có lọc và ghi chú xử lý. Bảo hành / bảo trì: tiếp nhận, xử lý, hoàn tất hoặc từ chối kèm lý do. **Trả hàng:** duyệt → nhận hàng (chọn từng món còn bán được để cộng lại kho) → hoàn tiền. Chỉ nhân viên của **chi nhánh của đơn** xử lý; ADMIN chỉ xem.
+#### Nhóm thanh toán (thuộc C6)
 
-**Q231. Phiếu bảo hành sinh ra khi nào, dựa vào đâu?**
-Khi đơn sang `DELIVERED` (`warrantyIssuer.issueFor`), theo số tháng bảo hành của sản phẩm, tính từ ngày giao. Khách chỉ gửi yêu cầu khi phiếu còn hạn.
+**C20.26. Đối soát chuyển khoản**
+- *Kỹ thuật:* `bank_transactions` lưu mọi giao dịch webhook (`MATCHED / UNMATCHED / REVIEW / RESOLVED / IGNORED`); ADMIN gán vào đơn (có thể chấp nhận số tiền khác, kèm lý do) hoặc bỏ qua (bắt buộc lý do); có ô giả lập ngân hàng ở chế độ trình diễn.
+- *Đời thường:* sổ ghi mọi lần ngân hàng báo có tiền; khoản lạ (chuyển thiếu, ghi sai nội dung) được quản trị viên xem lại thủ công.
 
-**Q232. Trả hàng quá 7 ngày thì sao, nhân viên có ghi đè được không?**
-Yêu cầu bị từ chối vì quá `7 ngày kể từ ngày nhận hàng` (so với `deliveredAt`). Em chưa thấy chức năng cho nhân viên ghi đè hạn 7 ngày; đây là quy tắc cứng ở backend.
+**C20.27. Ghi nhận đã nhận tiền thủ công**
+- *Kỹ thuật:* nhân viên `POST /admin/orders/{id}/payment/confirm`; chỉ khoản `PENDING`; ghi `confirmed_by` và giờ.
+- *Đời thường:* tiền đã về mà hệ thống chưa tự nhận ra thì nhân viên tự xác nhận và có tên người xác nhận.
 
-**Q233. Hoàn tiền trả hàng tính ra sao nếu đơn có voucher, combo, điểm?**
-Hoàn **đúng số khách đã trả** (sau giảm), không phải giá niêm yết; điểm đã dùng được hoàn và điểm đã tích tương ứng bị trừ.
+**C20.28. Hồ sơ trả góp và thu theo kỳ**
+- *Kỹ thuật:* `installment_orders` (đối tác, kỳ hạn, phí, tiền thực nhận, `SETTLED`), `installment_payments` (từng kỳ, unique `(installment_id, payment_number)`); nhân viên ghi kỳ thu `POST /admin/installments/{id}/periods/{number}/pay`; ADMIN chỉnh đối tác và bảng phí (`installment_partners`, `installment_fee_rates`).
+- *Đời thường:* mỗi đơn trả góp có lịch trả từng tháng; cửa hàng theo dõi kỳ nào đã thu, đối tác nào đã chuyển tiền.
 
-### H6. Nhân sự và tài khoản
+**C20.29. Hoàn tiền và tài khoản nhận hoàn**
+- *Kỹ thuật:* `payments.refund_bank / refund_account_number / refund_account_holder` (số tài khoản được che trong dữ liệu); `REFUND_PENDING → REFUNDED` do nhân viên xác nhận (`refunded_by`, `refunded_at`).
+- *Đời thường:* tiền trả lại khách được nhân viên chuyển bằng tay rồi ghi vào hệ thống.
 
-**Q234. Ai tuyển ai, có giới hạn nào?**
-**Quản lý chi nhánh chỉ được tuyển nhân viên (STAFF) vào chi nhánh mình** (cố tuyển vai trò khác thì `ROLE_NOT_ASSIGNABLE`). **ADMIN** tuyển được nhân viên hoặc quản lý ở mọi chi nhánh và tạo ADMIN khác. Chi nhánh phải **đang mở**; email, tên đăng nhập, mã nhân viên không được trùng. Mỗi chi nhánh tối đa **một** quản lý.
+#### Nhóm kho (thuộc C8)
 
-**Q235. Mật khẩu của tài khoản vừa tuyển được cấp thế nào?**
-**Mật khẩu tạm**: phải đổi ở lần đăng nhập đầu và **hết hạn sau 7 ngày**. Tạo ADMIN thì mật khẩu tạm là chuỗi ngẫu nhiên hiện **đúng một lần**. Tài khoản nhân sự không tự "quên mật khẩu" bằng email (chỉ khách mới tự đặt lại); phải xin quản lý cấp lại.
+**C20.30. Nhà cung cấp**
+- *Kỹ thuật:* `suppliers` do ADMIN quản lý; tên unique không phân biệt hoa thường; đã có phiếu thì chỉ chuyển "ngừng hợp tác".
+- *Đời thường:* danh sách nơi cửa hàng nhập hàng; nhà cung cấp cũ không bị xoá vì chứng từ vẫn cần tra.
 
-**Q236. Làm sao không tự khoá mình ra khỏi hệ thống?**
-Hệ thống từ chối **tắt, xoá hoặc hạ quyền ADMIN duy nhất còn hoạt động** (`LAST_ADMIN`). Không đổi vai trò của tài khoản quản trị viên khác; muốn tạo ADMIN phải gõ lại tên đăng nhập để xác nhận.
+**C20.31. Phiếu nhập kho và giá vốn bình quân**
+- *Kỹ thuật:* `purchase_receipts` (`DRAFT / COMPLETED / CANCELLED`), `purchase_receipt_items`; hoàn tất mới cộng `inventory`, ghi `stock_movements` (`IN`) kèm `receipt_id`, cập nhật `product_variants.average_cost`.
+- *Đời thường:* nhập hàng có phiếu, phiếu nháp sửa thoải mái, bấm hoàn tất thì hàng mới vào kho và giá vốn được tính lại.
 
-**Q237. Đổi STAFF ↔ BRANCH_MANAGER do ai, vì sao tách khỏi việc tuyển?**
-Chỉ ADMIN, ở trang Người dùng & phân quyền. Tuyển thẳng quản lý chỉ ADMIN làm, còn nâng một nhân viên sẵn có lên quản lý thì đi qua đổi vai trò để có **dấu vết rõ** và để áp quy tắc "một quản lý mỗi chi nhánh".
+**C20.32. Nhập kho từ Excel**
+- *Kỹ thuật:* `StockImportService` (xem lại mã để khẳng định "tất cả hoặc không" và việc ghi sổ kho từng dòng).
+- *Đời thường:* nhập nhiều mặt hàng một lần từ file bảng tính thay vì gõ từng dòng.
 
-**Q238. "Cho nghỉ" khác "khoá tài khoản" khác "xoá" thế nào?**
-**Cho nghỉ:** hồ sơ nhân viên không còn hoạt động, phân công kết thúc, không gán lại chi nhánh được; **khoá:** tài khoản không đăng nhập được, có thể mở lại; **xoá mềm:** ẩn khỏi danh sách nhưng dữ liệu liên quan (đơn, nhật ký) còn nguyên. Cả ba đều **thu hồi phiên** ngay.
+**C20.33. Chuyển kho giữa chi nhánh**
+- *Kỹ thuật:* `stock_transfers` (`DRAFT / IN_TRANSIT / RECEIVED / CANCELLED`), `stock_transfer_items`; gửi trừ bên gửi (`TRANSFER_OUT`), nhận cộng bên nhận (`TRANSFER_IN`), huỷ phiếu đang chuyển trả hàng về bên gửi.
+- *Đời thường:* chi nhánh dư hàng gửi sang chi nhánh thiếu, có phiếu hai đầu xác nhận.
 
-**Q239. Lịch sử phân công nhân viên để làm gì?**
-Cho biết nhân viên thuộc chi nhánh nào trong từng khoảng thời gian, phục vụ phân quyền theo chi nhánh hiện tại và đối chiếu báo cáo doanh số / hoa hồng sau này khi nhân viên đã chuyển nơi.
+**C20.34. Cảnh báo sắp hết hàng**
+- *Kỹ thuật:* khi xác nhận đơn, so tồn trước / sau và tạo `staff_notifications` cho chi nhánh đó; trang Tồn kho hiện sắp hết / hết hàng.
+- *Đời thường:* chuông báo cho nhân viên biết món nào sắp hết để nhập thêm.
 
-**Q240. Tài khoản khách muốn thành nhân viên thì sao?**
-Không được: tài khoản nội bộ **không bao giờ đồng thời là khách**; tạo hồ sơ nhân viên cho tài khoản đang có vai trò khách bị chặn (`CUSTOMER_ACCOUNT_NOT_ELIGIBLE`). Phải tạo tài khoản mới cho nhân sự.
+**C20.35. Chốt giá vốn dòng đơn**
+- *Kỹ thuật:* lúc xác nhận ghi `order_items.unit_cost` từ `average_cost` hiện tại; báo cáo lợi nhuận dùng giá trị đã chốt.
+- *Đời thường:* mỗi món bán ra ghi nhớ lúc đó mua vào giá bao nhiêu để tính lời lỗ đúng, không đổi về sau.
 
-### H7. Báo cáo, hoa hồng, dashboard
+#### Nhóm hậu mãi (thuộc C9)
 
-**Q241. Doanh thu tính từ đâu, vào ngày nào?**
-Doanh thu = đơn **`DELIVERED`** theo `delivered_at`; hoàn tiền = yêu cầu trả hàng **`REFUNDED`** theo ngày hoàn tất (`completed_at`). Nghĩa là đơn đặt tháng này nhưng giao tháng sau tính vào doanh thu tháng sau, và hoàn tiền trừ vào kỳ hoàn tất chứ không vào kỳ của đơn gốc.
+**C20.36. Phiếu bảo hành tự động**
+- *Kỹ thuật:* sinh khi đơn `DELIVERED`, mỗi dòng đơn một phiếu (`warranties.order_item_id unique`), hạn theo `warranty_months` của sản phẩm.
+- *Đời thường:* giao hàng xong là khách tự có phiếu bảo hành, không phải xin.
 
-**Q242. Lợi nhuận gộp tính thế nào, có "làm đẹp" số không?**
-Giá vốn của từng dòng là giá vốn **đã chốt lúc xác nhận**. Dòng chưa có giá vốn bị **loại khỏi cả giá vốn lẫn doanh thu so sánh** và được đếm riêng ("số sản phẩm chưa có giá vốn") để biên lợi nhuận **không bị bóp méo**. Doanh thu của phần có giá vốn tính trên giá sau voucher và combo.
+**C20.37. Yêu cầu bảo hành**
+- *Kỹ thuật:* `warranty_requests` (`PENDING → RECEIVED → PROCESSING → COMPLETED` hoặc `REJECTED` kèm lý do hoặc `CANCELLED`); mỗi phiếu một yêu cầu đang mở; ảnh tối đa 5.
+- *Đời thường:* máy lỗi trong hạn thì gửi ảnh và mô tả, nhân viên nhận máy, sửa, trả.
 
-**Q243. Hoa hồng nhân viên ghi lúc nào, cho ai, tính trên số nào?**
-Ghi **lúc đơn được giao**, cho **nhân viên đã xác nhận đơn** (lần xác nhận gần nhất trong lịch sử trạng thái), bằng **1% tổng tiền của đơn** (`app.sales.commission-rate`, mặc định 0,01, làm tròn đồng). Tổng tiền gồm cả phí giao và đã trừ giảm giá. Nếu người xác nhận không có hồ sơ nhân viên hoặc đơn không có chi nhánh thì **không ghi** doanh số (có cảnh báo trong nhật ký hệ thống).
+**C20.38. Yêu cầu bảo trì**
+- *Kỹ thuật:* `maintenance_requests` (loại `CLEANING / SOFTWARE / REPAIR / OTHER`, `estimated_cost`, `actual_cost`).
+- *Đời thường:* vệ sinh máy, cài lại phần mềm, sửa ngoài bảo hành, có thể mất phí và được báo giá trước.
 
-**Q244. Đơn bị trả hàng có làm giảm hoa hồng không?**
-Em không thấy mã đảo hoặc sửa bản ghi hoa hồng khi trả hàng: bản ghi doanh số cố định tại lúc giao. Báo cáo có thể trừ hoàn tiền theo nhân viên, nhưng **hoa hồng đã ghi không tự bị trừ**. Đây là điểm yếu cần nói thẳng; hướng sửa: ghi bút toán hoa hồng âm khi trả hàng hoàn tất.
+**C20.39. Trả hàng hoàn tiền**
+- *Kỹ thuật:* `return_requests` (`PENDING → APPROVED → RECEIVED → REFUNDED` hoặc `REJECTED / CANCELLED`, lý do `DEFECTIVE / NOT_AS_DESCRIBED / CHANGED_MIND / OTHER`), `return_items` (`restocked`); hạn 7 ngày từ `delivered_at`.
+- *Đời thường:* trả máy trong 7 ngày, nhân viên duyệt, kiểm hàng, hoàn đúng số khách đã trả.
 
-**Q245. Vì sao hoa hồng tính cho người xác nhận chứ không phải người giao hàng?**
-Vì người xác nhận là người chốt đơn (kiểm thanh toán, giữ hàng) và dữ liệu "ai xác nhận" có sẵn trong lịch sử trạng thái. Hệ thống không theo dõi người giao thực tế vì giao hàng ở đây không có tài khoản shipper.
+#### Nhóm điểm và hạng (thuộc C10)
 
-**Q246. Tổng quan (dashboard) mỗi vai trò thấy gì?**
-ADMIN: doanh thu toàn hệ thống, đơn cần xử lý, hàng sắp hết, so sánh chi nhánh. Quản lý: số liệu chi nhánh. Nhân viên: "**Việc của tôi hôm nay**" (chỉ bộ đếm công việc, **không có tiền**). Phân quyền xem số tiền kiểm ở backend theo vai trò, không chỉ ẩn ở giao diện.
+**C20.40. Tích điểm**
+- *Kỹ thuật:* `loyalty_transactions` loại `EARN`, `balance_after`; thời điểm tích: khi đơn đã thanh toán (COD thì khi giao); hệ số theo `loyalty_tiers`.
+- *Đời thường:* mua xong, tiền trả thực tế được đổi ra điểm, hạng cao nhận nhiều điểm hơn.
 
-**Q247. Xuất Excel báo cáo có bị lộ dữ liệu không?**
-Chỉ ADMIN (mọi chi nhánh) và quản lý (chi nhánh mình) xuất được; phạm vi lấy từ vai trò ở backend. File gồm đơn đã giao, khách, người xác nhận, phương thức thanh toán, tổng tiền và số đã hoàn. Dữ liệu cá nhân của khách trong file cần được cân nhắc khi chia sẻ; nên nêu đây là điểm cần chính sách sử dụng nội bộ.
+**C20.41. Lên hạng thành viên**
+- *Kỹ thuật:* so `customer_profiles.total_spent` với `loyalty_tiers.min_spent`; hạng đã đạt không bị hạ; ADMIN hạ ngưỡng thì khách đủ điều kiện được nâng ngay.
+- *Đời thường:* chi tiêu đủ mốc thì lên Bạc, Vàng, Kim cương và giữ hạng luôn.
 
-### H8. Quản trị danh mục, giá, khuyến mãi (ADMIN)
+**C20.42. Hoàn và thu hồi điểm**
+- *Kỹ thuật:* huỷ đơn hoặc trả hàng ghi `REDEEM_BACK` (trả điểm đã dùng) và `REVOKE` (trừ điểm đã tích), trừ lại `total_spent`.
+- *Đời thường:* khách trả hàng thì điểm đã dùng được trả lại, điểm đã nhận từ đơn đó bị thu lại.
 
-**Q248. Ai được sửa sản phẩm, giá, khuyến mãi, voucher, combo?**
-Chỉ **ADMIN**. Nhân viên và quản lý chi nhánh không sửa được giá hay chương trình khuyến mãi; việc của họ là xử lý đơn và kho. Lý do: giá và khuyến mãi ảnh hưởng toàn hệ thống nên không giao cho nhân sự chi nhánh.
+#### Nhóm đánh giá, liên hệ, thông báo (thuộc C11, C12)
 
-**Q249. Voucher đã dùng có xoá hoặc sửa mã được không?**
-Mã bị **khoá** khi từng có đơn nào dùng (kể cả đơn đã huỷ) và voucher đó **không xoá được**, để lịch sử đơn luôn tra lại được mã đã áp. Muốn ngừng dùng thì tạm dừng.
+**C20.43. Viết đánh giá có ảnh**
+- *Kỹ thuật:* `POST /reviews`, ảnh qua `POST /uploads/review-images`, tối đa 5 (`review_images`, unique `(review_id, display_order)`); bình luận 10–2000 ký tự; `reviews.variant_label` chụp phân loại hàng đã mua.
+- *Đời thường:* khách chấm sao, viết nhận xét, đính kèm ảnh thật; ai đã mua mới có nhãn "Đã mua hàng".
 
-**Q250. Nhập sản phẩm hàng loạt từ Excel hoạt động thế nào?**
-**Kiểm trước toàn bộ file** (thương hiệu, danh mục, thông số, giá…); có lỗi thì **không ghi gì** và trả danh sách lỗi theo dòng, để không nhập nửa file. Đây là thao tác ghi dữ liệu nên có trong nhật ký.
+**C20.44. Nút "Hữu ích"**
+- *Kỹ thuật:* `review_likes` khoá ghép `(review_id, user_id)` nên mỗi người một lượt.
+- *Đời thường:* khách bấm để đánh dấu nhận xét có ích, đẩy nhận xét tốt lên.
 
-**Q251. Phí giao theo tỉnh cấu hình ở đâu, đổi có ảnh hưởng đơn cũ không?**
-ADMIN đặt phí riêng từng tỉnh / thành (0đ = miễn phí tỉnh đó), mặc định 30.000đ. Đơn **đã đặt giữ nguyên phí** lúc đặt; chỉ đơn mới theo phí mới.
+**C20.45. Ẩn / hiện đánh giá**
+- *Kỹ thuật:* `PATCH /admin/reviews/{id}/visibility`; ẩn bắt buộc có lý do (check `not is_hidden or hidden_reason is not null`); điểm sản phẩm tính lại.
+- *Đời thường:* quản trị viên ẩn nhận xét vi phạm và nói rõ lý do cho người viết.
 
-**Q252. Cấu hình hạng thành viên đổi có ảnh hưởng khách đang có hạng không?**
-ADMIN sửa ngưỡng chi tiêu và hệ số điểm của 4 hạng. **Hạ ngưỡng** thì khách đủ điều kiện được nâng hạng ngay. **Hạng đã đạt không bị hạ** kể cả khi tăng ngưỡng.
+**C20.46. Form liên hệ**
+- *Kỹ thuật:* `POST /contact-requests` (không cần đăng nhập), chủ đề `ORDER / PRODUCT / AFTER_SALES / PAYMENT / OTHER`; giới hạn 10 lần / IP, 3 lần / email mỗi giờ; xử lý `NEW → IN_PROGRESS → RESOLVED` (khi đóng phải có ghi chú).
+- *Đời thường:* khách nhắn cho cửa hàng, nhân viên nhận, trả lời và đóng lại.
 
-**Q253. Ẩn đánh giá của khách có minh bạch không?**
-ADMIN ẩn đánh giá vi phạm **kèm lý do** (người viết thấy lý do), hiện lại được, và điểm sản phẩm **tính lại ngay**. Thao tác có trong nhật ký. Không xoá hẳn nên không mất dấu vết.
+**C20.47. Email đơn hàng theo từng mốc**
+- *Kỹ thuật:* mốc: đã đặt, đã nhận thanh toán, đã xác nhận, đang giao / sẵn sàng tại cửa hàng, đã giao, đã huỷ; `email_log`; giới hạn 12 mail / giờ / địa chỉ.
+- *Đời thường:* mỗi bước của đơn khách nhận một email ngắn gọn.
 
-**Q254. Hỏi đáp sản phẩm do ai trả lời, ai duyệt?**
-Nhân viên trả lời hoặc ẩn câu hỏi. Câu hỏi chỉ hiện **công khai sau khi có trả lời**; có thông báo nội bộ khi có câu hỏi mới.
+**C20.48. Chuông thông báo nội bộ**
+- *Kỹ thuật:* `staff_notifications` (`store_id` null = chung), `staff_notification_reads` khoá ghép `(notification_id, user_id)`.
+- *Đời thường:* chuông báo cho đúng nhân viên của chi nhánh, đọc rồi thì chỉ người đó thấy "đã đọc".
 
-**Q255. Tin liên hệ của khách đi đâu?**
-Form liên hệ lưu thành **tin liên hệ**; nhân viên xử lý trong hộp "Liên hệ khách hàng" (ghi chú xử lý, lý do từ chối). Form có giới hạn số lần gửi theo IP và email để chống spam.
+#### Nhóm nhân sự (thuộc C14)
 
-### H9. Nhật ký thao tác, đối soát, thông báo, theo dõi AI
+**C20.49. Tuyển nhân viên / quản lý**
+- *Kỹ thuật:* `EmployeeHiringServiceImpl`: tạo `users` + `employees` + `employee_assignments`; quản lý chỉ tuyển STAFF vào chi nhánh mình; chi nhánh phải đang mở; mã nhân viên, email, tên đăng nhập không trùng; mỗi chi nhánh tối đa một quản lý.
+- *Đời thường:* cấp tài khoản và chỗ làm cho người mới, kèm mật khẩu tạm.
 
-**Q256. Nhật ký thao tác dùng để làm gì và ai xem?**
-Truy vết "ai đã làm gì, khi nào, từ đâu, với dữ liệu nào" cho mọi yêu cầu **ghi** thành công của nhân sự. **Chỉ ADMIN xem**, có lọc theo đối tượng, loại thao tác, người thao tác, khoảng ngày và xem chi tiết từng dòng. Nhật ký **chỉ thêm, không có thao tác sửa hay xoá**. Dữ liệu nhạy cảm (mật khẩu, mã thẻ, CCCD, token) được **che** trước khi lưu.
+**C20.50. Chuyển chi nhánh, cho nghỉ, khoá, xoá mềm**
+- *Kỹ thuật:* chuyển chi nhánh đóng phân công cũ, mở mới (khoá hàng `employees` khi đổi), thu hồi phiên; cho nghỉ, khoá, xoá mềm cũng thu hồi phiên; không tắt ADMIN cuối.
+- *Đời thường:* đổi chỗ làm hay nghỉ việc thì quyền cũ mất ngay, hồ sơ và lịch sử vẫn giữ.
 
-**Q257. Nhật ký có đủ để chứng minh một vụ gian lận không?**
-Khá đủ cho thao tác ghi thành công, nhưng **không bảo đảm tuyệt đối**: việc ghi chạy sau thao tác chính và lỗi ghi bị bỏ qua nên có thể mất dòng (đã nêu ở Q186); các lần chỉ **xem** dữ liệu không được ghi, nên không truy được "ai đã xem thông tin khách".
+**C20.51. Đổi vai trò STAFF ↔ BRANCH_MANAGER**
+- *Kỹ thuật:* chỉ ADMIN, ở trang Người dùng & phân quyền; áp quy tắc một quản lý mỗi chi nhánh.
+- *Đời thường:* thăng chức nhân viên lên quản lý (hoặc ngược lại) có dấu vết rõ ràng.
 
-**Q258. Trang Đối soát chuyển khoản dành cho ai, dùng khi nào?**
-Cho ADMIN xem và xử lý giao dịch ngân hàng **không tự khớp** (sai số tiền, thiếu mã đơn, đơn đã huỷ, chuyển thừa). ADMIN **gán** giao dịch vào đơn (có thể chấp nhận số tiền khác, kèm lý do) hoặc **bỏ qua** (bắt buộc ghi lý do). Có ô giả lập "ngân hàng báo tiền" **chỉ ở chế độ trình diễn**, phải tắt khi chạy thật.
+#### Nhóm báo cáo và giám sát (thuộc C15)
 
-**Q259. Thông báo nội bộ gửi tới đúng người bằng cách nào?**
-Mỗi thông báo gắn với chi nhánh hoặc nhóm chung; nhân viên chỉ thấy thông báo chi nhánh mình và nhóm chung, **trạng thái đã đọc riêng** từng người. Loại: đơn mới, đơn khách huỷ, hàng sắp hết, yêu cầu hậu mãi, phiếu chuyển kho, câu hỏi sản phẩm.
+**C20.52. Doanh thu và lợi nhuận**
+- *Kỹ thuật:* doanh thu từ đơn `DELIVERED` theo `delivered_at`; hoàn tiền theo `completed_at`; giá vốn từ `unit_cost`; dòng chưa có giá vốn bị loại và đếm riêng; xuất Excel.
+- *Đời thường:* tiền chỉ tính khi hàng đã giao; lãi là doanh thu trừ giá vốn.
 
-**Q260. Trang "Gợi ý sản phẩm" của ADMIN cho xem gì, chạy lại được không?**
-Hiện mô hình đang dùng, kết quả đánh giá offline (Precision / Recall / NDCG theo α) có **chạy lại được**, và tỉ lệ bấm / chuyển đổi của từng khu gợi ý trên web. Chạy lại đánh giá mất vài phút và dùng dữ liệu hiện có trong database; số liệu trên dữ liệu mô phỏng chỉ để so sánh mô hình với nhau (xem `AI_Service/CauHoi.md`).
+**C20.53. Hoa hồng nhân viên**
+- *Kỹ thuật:* `SalesRecorder` ghi `sales_records` lúc giao, 1% tổng đơn, cho người đã xác nhận; mỗi đơn một dòng (`order_id unique`).
+- *Đời thường:* chốt đơn thành công thì nhân viên được 1% giá trị đơn.
+
+**C20.54. Dashboard theo vai trò**
+- *Kỹ thuật:* ADMIN: doanh thu, đơn cần xử lý, hàng sắp hết, so sánh chi nhánh; quản lý: số liệu chi nhánh; nhân viên: bộ đếm việc, không tiền; panel insights `GET /admin/reports/insights`; cache báo cáo 5 phút.
+- *Đời thường:* mở trang là thấy ngay việc cần làm hôm nay, mỗi chức vụ thấy phần phù hợp.
 
-**Q261. Lịch sử chatbot (ADMIN) có xem được nội dung riêng tư của khách không?**
-Có: ADMIN xem được các phiên chat để theo dõi chất lượng trả lời; trong đó có thể có dữ liệu khách nhắc tới (mã đơn, tên). Nên nêu rõ đây là điểm cần **chính sách quyền riêng tư** (thông báo cho khách, giới hạn người xem); ở đây chỉ ADMIN xem và thao tác xem cũng chưa có nhật ký truy cập.
+**C20.55. Nhật ký thao tác**
+- *Kỹ thuật:* `AuditLogFilter` ghi `audit_logs` cho request ghi thành công của nhân sự, che dữ liệu nhạy cảm; chỉ ADMIN xem, có lọc.
+- *Đời thường:* mọi thay đổi của nhân viên đều có dấu vết ai làm, lúc nào.
 
-### H10. Tình huống khu nội bộ ("nếu… thì sao?")
+#### Nhóm quản trị (thuộc C16)
 
-**Q262. Nhân viên xác nhận nhầm đơn rồi, làm sao quay lại?**
-Không có "hoàn tác" xác nhận; hướng xử lý là **huỷ đơn** (từ `CONFIRMED` được phép): kho được hoàn đúng số đã trừ (dòng `RETURN` trong sổ kho), voucher và điểm được trả, khoản thanh toán đã nhận chuyển sang chờ hoàn.
+**C20.56. Quản lý sản phẩm, danh mục, thương hiệu**
+- *Kỹ thuật:* thêm, sửa, ảnh tải lên, phiên bản, thông số; mỗi thay đổi xoá cache liên quan; sản phẩm đã có đơn thì ngừng bán thay vì xoá.
+- *Đời thường:* quản trị viên đăng và sửa hàng trên kệ; hàng đã bán thì chỉ ngừng bán để giữ lịch sử.
 
-**Q263. Nhân viên giao hàng xong nhưng quên chuyển sang DELIVERED thì sao?**
-Đơn vẫn ở `SHIPPING`: chưa có doanh thu, chưa có phiếu bảo hành, chưa ghi hoa hồng, COD chưa `PAID`, chưa tích điểm. Chưa có tác vụ nhắc hoặc tự chuyển, nên phụ thuộc kỷ luật nhân viên; trang "Việc của tôi hôm nay" giúp thấy đơn tồn.
+**C20.57. Nhập sản phẩm từ Excel**
+- *Kỹ thuật:* `ProductImportServiceImpl` kiểm trước toàn file (thương hiệu, danh mục, thông số, giá), có lỗi thì không ghi gì và trả lỗi theo dòng; sau khi ghi xoá cache sản phẩm.
+- *Đời thường:* đưa nhiều sản phẩm lên cùng lúc từ file bảng tính; file sai thì không nhập chút nào để khỏi dở dang.
 
-**Q264. Quản lý chi nhánh bị nghỉ đột xuất, chi nhánh không có ai xem doanh thu thì sao?**
-ADMIN xem được doanh thu mọi chi nhánh và nâng một nhân viên lên quản lý (đổi vai trò) khi cần, vẫn giữ quy tắc một quản lý mỗi chi nhánh.
+**C20.58. Cấu hình hạng thành viên**
+- *Kỹ thuật:* sửa `loyalty_tiers.min_spent` và `point_multiplier` (check hệ số 1–5); hạ ngưỡng thì nâng hạng ngay.
+- *Đời thường:* quản trị viên quyết định cần chi bao nhiêu thì lên hạng và hạng nào được nhân bao nhiêu điểm.
 
-**Q265. ADMIN duy nhất quên mật khẩu thì sao?**
-Tài khoản nhân sự **không** có luồng quên mật khẩu qua email (chỉ khách). Nếu còn ADMIN khác thì họ cấp lại; nếu chỉ có một ADMIN thì phải can thiệp ở mức database / vận hành. Đây là rủi ro vận hành cần nêu và giải quyết bằng quy trình (luôn có ít nhất hai ADMIN).
+**C20.59. Điều phối đơn giữa chi nhánh**
+- *Kỹ thuật:* `PATCH /admin/orders/{id}/store` (ADMIN, đơn `PENDING`, chi nhánh mới đang mở).
+- *Đời thường:* chi nhánh này hết hàng thì quản trị viên chuyển đơn sang chi nhánh còn hàng.
 
-**Q266. Một chi nhánh bị đóng cửa tạm thời thì đơn và kho ra sao?**
-Chi nhánh đóng không còn được chọn khi gán đơn và không tuyển / gán nhân viên vào đó được (`Chi nhánh đang tạm đóng`). Đơn `PENDING` ADMIN chuyển sang chi nhánh khác; tồn kho còn lại cần **chuyển kho** đi.
+#### Nhóm AI (thuộc C13)
 
-**Q267. Nhân viên cố sửa dữ liệu qua Postman bằng token của họ thì sao?**
-Backend kiểm vai trò và chi nhánh từ database ở mọi request nên API ngoài phạm vi (đơn chi nhánh khác, báo cáo, sửa giá) trả 403; hành động ghi hợp lệ vẫn bị **ghi nhật ký**. Khoá tài khoản thì token còn hạn cũng không dùng được vì phiên bị thu hồi.
+**C20.60. Bảng hỏi sở thích (khách mới)**
+- *Kỹ thuật:* `user_preferences` (mỗi dòng một lựa chọn: danh mục, thương hiệu, nhu cầu, tầm giá `LOW / MID / HIGH` hoặc yêu cầu tự do); phần tự do phân tích cục bộ không gọi LLM; khách chưa đăng nhập vẫn trả lời được; không có sản phẩm khớp thì báo số lượng còn lại sau từng điều kiện.
+- *Đời thường:* khách mới được hỏi vài câu về sở thích để có gợi ý ngay.
 
-**Q268. Điểm yếu lớn nhất của khu nội bộ?**
-(1) Hoàn tiền, vận chuyển, trả góp, ngân hàng đều **mô phỏng / làm tay**, chưa nối dịch vụ thật; (2) hoa hồng **không bị đảo** khi trả hàng; (3) nhật ký thao tác **có thể mất dòng** khi ghi lỗi và không ghi lượt xem; (4) phiếu chuyển kho và đơn `SHIPPING` **không có nhắc quá hạn**; (5) chưa có xác thực hai lớp cho ADMIN; (6) chỉ có một cơ chế khôi phục ADMIN duy nhất qua vận hành.
+**C20.61. Gợi ý Tương tự, Mua kèm, Nâng cấp (bản mới 30/11)**
+- *Kỹ thuật:* Tương tự mặc định dùng **cosine** giữa hai vector thuộc tính (công thức weighted cũ chỉ còn để so offline); Mua kèm xếp theo luật kết hợp: quan hệ khai báo trước, rồi cặp cùng đơn, rồi "khách mua A cũng mua B", trong mỗi bậc xét confidence và lift; Nâng cấp: cùng danh mục, giá cao hơn tối đa 30%, không kém thông số nào và tốt hơn ít nhất một thông số.
+- *Đời thường:* trang sản phẩm gợi ý máy giống nó, phụ kiện hay mua cùng, và bản cao cấp hơn thật sự mạnh hơn.
 
-**Q269. Nếu thêm một tuần, em sẽ làm gì cho khu nội bộ?**
-Ưu tiên: tác vụ nhắc / tự đóng phiếu và đơn quá hạn; bút toán hoa hồng âm khi trả hàng; ghi nhật ký cùng giao dịch với thao tác (hoặc hàng đợi có thử lại); xác thực hai lớp cho ADMIN; nối cổng hoàn tiền và vận chuyển thật.
+**C20.62. Chatbot gọi công cụ và hỏi RAG**
+- *Kỹ thuật:* truy hồi đoạn chính sách từ `kb_chunks` (vector + từ khoá), công cụ tìm sản phẩm / tra đơn / giỏ / bảo hành / cửa hàng bằng token của khách; thêm giỏ hoặc huỷ đơn cần khách bấm xác nhận; giới hạn tin theo tài khoản và IP; ADMIN xem lịch sử chat.
+- *Đời thường:* hỏi trợ lý như hỏi nhân viên tư vấn, nó tra đúng đơn của mình và không tự ý mua giùm.
+---
 
-### H11. Checklist "mở file kiểm lại" cho phần H
+## D. PostgreSQL: làm gì trong dự án và lưu dữ liệu thế nào
+
+### D1. Vai trò của PostgreSQL
+
+PostgreSQL 16 (image `pgvector/pgvector:pg16`) là **nguồn sự thật duy nhất** của hệ thống: mọi thứ cần tồn tại lâu dài (tài khoản, sản phẩm, giá, tồn kho, đơn, thanh toán, điểm, hậu mãi, nhật ký, kho tri thức chatbot) đều nằm ở đây. Nó làm bốn việc:
+
+1. **Lưu bền dữ liệu nghiệp vụ** trong 78 bảng + 4 view (`techshopping.sql` tạo 73 bảng; migration thêm `product_questions`, `stock_subscriptions`, `content_pages`, `recommendation_evaluations`, `recommendation_evaluation_rows`).
+2. **Bảo đảm toàn vẹn** bằng khoá ngoại, `unique`, `check`, chỉ mục duy nhất từng phần (partial unique index) để dữ liệu sai bị từ chối ngay cả khi mã ứng dụng có lỗi.
+3. **Giao dịch và khoá dòng** (`SELECT … FOR UPDATE`) để đặt hàng, trừ kho, dùng voucher, đổi trạng thái đơn không bị đua nhau.
+4. **Tìm kiếm văn bản và vector:** `pgvector` (cột `embedding vector(384)`, chỉ mục HNSW) và `unaccent` + `tsvector` cho tìm từ khoá không dấu của chatbot (RAG lai).
+
+**Cấu hình cần nhớ**
+- Hibernate chạy `ddl-auto: validate`: **chỉ kiểm** ánh xạ entity với bảng, **không tự tạo / sửa bảng**. Cấu trúc bảng do `database/techshopping.sql` quyết định.
+- Script khởi tạo (`docker-entrypoint-initdb.d`) **chỉ chạy khi volume `postgres_data` còn trống**: tạo schema, database test `techshopping_test`, rồi nạp dữ liệu mẫu (chi nhánh, nhân viên, khuyến mãi, 2.400 khách, ~3.000 đơn…). Thay đổi cấu trúc về sau là các file `database/migrations/*.sql` chạy **tay theo thứ tự** (xem `database/migrations/README.md`), mỗi file viết để chạy lại được (`if not exists`).
+- Không dùng Flyway / Liquibase: đơn giản nhưng phải kỷ luật khi áp migration.
+- Kết nối bằng JDBC (`org.postgresql.Driver`), `open-in-view: false` (không giữ phiên Hibernate sau khi trả response).
+
+### D2. Cách PostgreSQL lưu dữ liệu: quy ước chung
+
+| Quy ước | Cách làm | Lý do / lưu ý |
+|---|---|---|
+| Khoá chính | `bigserial` / `serial` tự tăng; một số bảng khoá ghép (`inventory(store_id, variant_id)`, `user_roles`, `cart_items` unique `(cart_id, variant_id)`) | Khoá ghép chính là ràng buộc nghiệp vụ: mỗi chi nhánh × phiên bản đúng một dòng tồn |
+| Tiền | `decimal(15, 2)` | Không dùng số thực, tránh sai số làm tròn |
+| Thời gian | `timestamp` (không múi giờ), mặc định `current_timestamp` | Điểm yếu: không lưu múi giờ, cả hệ thống ngầm hiểu cùng một múi giờ |
+| Trạng thái | `varchar` + `check (… in (…))` ở các bảng thanh toán, trả góp, hậu mãi, chuyển kho, phiếu nhập, giao dịch ngân hàng, liên hệ | Luồng đơn hàng (`orders.status`) do Java kiểm (`canMoveTo`); em chưa thấy `check` trạng thái trên `orders`, nên đó là điểm cần nói thẳng |
+| "Chụp" dữ liệu | Đơn lưu **bản sao** tên, SĐT, địa chỉ người nhận (`orders`), giá, giảm giá, giá vốn từng dòng (`order_items`), tên combo (`order_combos.combo_name`), nhãn phân loại (`reviews.variant_label`) | Sửa hồ sơ, đổi giá, đổi tên sau này không làm đổi lịch sử |
+| Xoá mềm | `users.deleted_at`, `products.deleted_at` | Giữ đơn, nhật ký, đánh giá còn chủ; sản phẩm đã có đơn nên ngừng bán (`is_active`) |
+| Phân quyền | `roles`, `user_roles`, `employees`, `employee_assignments` | Vai trò và chi nhánh đọc từ đây ở mỗi request |
+| Ràng buộc "tất cả hoặc không" | giao dịch Spring (`@Transactional`) + các khoá ngoại | Đặt hàng, xác nhận, huỷ đều là một giao dịch |
+| Dữ liệu linh hoạt | `jsonb` (`kb_chunks.metadata`), `vector(384)` (`kb_chunks.embedding`), `tsvector` sinh tự động (`search_tsv`) | Chỉ dùng ở kho tri thức chatbot |
+
+**Ràng buộc đáng nhớ (kể ra được khi hỏi "DB bảo vệ dữ liệu thế nào")**
+- `uq_payments_order_main`: mỗi đơn **một** khoản thanh toán chính (`unique (order_id) where installment_payment_id is null`).
+- `uq_payments_checkout_session`: một phiên Stripe không gắn hai khoản.
+- `bank_transactions.external_id unique`: webhook gửi lặp không tạo hai dòng (idempotent).
+- `uq_employee_assignments_active`: mỗi nhân viên **một** phân công đang hiệu lực (`where is_active and end_date is null`).
+- `uq_warranty_requests_open`, `uq_maintenance_requests_open`: mỗi dòng đơn chỉ **một** yêu cầu bảo hành / bảo trì đang mở (`PENDING / RECEIVED / PROCESSING`).
+- `voucher_usages.order_id unique`: mỗi đơn dùng voucher tối đa một dòng; `vouchers.code ~ '^[A-Z0-9_-]{3,30}$'`; `chk_vouchers_limits`.
+- `inventory.quantity >= 0`: **kho không thể âm** ở mức DB; `stock_transfers check (from_store_id <> to_store_id)`.
+- `reviews.rating between 1 and 5`, bình luận 10–2000 ký tự; `is_hidden` thì phải có `hidden_reason`.
+- `chk_user_preferences_one_answer`: mỗi dòng sở thích đúng một lựa chọn; `service_request_images` đúng một chủ (`num_nonnulls(...) = 1`).
+- `chk_installment_orders_citizen_id_digits` (CCCD chỉ số), `status <> 'REJECTED' or rejection_reason is not null` (từ chối phải có lý do, áp cho trả góp, bảo hành, bảo trì, đổi trả).
+- `uq_users_google_sub`, `uq_orders_tracking_token`, `uq_shipping_fee_rules_province (lower(...))`, `uq_suppliers_name (lower(...))`.
+- Chỉ mục từng phần cho báo cáo: `idx_orders_delivered_at where status = 'DELIVERED'`, `idx_return_requests_refunded_at where status = 'REFUNDED'`.
+
+### D3. Các nhóm bảng và nhiệm vụ
+
+| Nhóm | Bảng | Lưu gì và để làm gì |
+|---|---|---|
+| **Người dùng, phân quyền** | `roles`, `users`, `user_roles`, `customer_profiles`, `loyalty_tiers` | Tài khoản (email, `password_hash`, `is_active`, `must_change_password`, `password_expires_at`, `google_sub`, `deleted_at`); vai trò; hồ sơ khách (địa chỉ mặc định, `loyalty_points`, `total_spent`, `tier_code`); 4 hạng với ngưỡng và hệ số điểm |
+| **Danh mục, sản phẩm** | `categories`, `brands`, `products`, `product_variants`, `product_images`, `product_specifications`, `attributes`, `attribute_values`, `category_attributes`, `variant_attribute_values`, `product_filter_values`, `needs`, `product_needs` | Sản phẩm chung; **phiên bản** (giá, `discount_price`, `average_cost` giá vốn bình quân, màu, bộ nhớ, RAM); ảnh theo màu; thông số chung hoặc riêng phiên bản (`variant_id`); thuộc tính lọc theo danh mục; nhu cầu (gaming, văn phòng…) |
+| **Giỏ, đơn hàng** | `carts`, `cart_items`, `orders`, `order_items`, `order_status_history`, `email_log`, `wishlist_items` | Giỏ (mỗi user một giỏ, `user_id unique`); đơn với người nhận, địa chỉ, phí giao, `delivery_type` (`HOME_DELIVERY` / `PICKUP`), voucher, điểm dùng / tích, thông tin hoá đơn công ty, `tracking_token` (64 ký tự ngẫu nhiên); dòng đơn chụp giá, giảm voucher / combo / điểm, `unit_cost` chốt lúc xác nhận; lịch sử đổi trạng thái (ai, lúc nào); nhật ký email; yêu thích kèm `price_at_add`, `last_alert_price` |
+| **Thanh toán, trả góp** | `payments`, `bank_transactions`, `installment_partners`, `installment_fee_rates`, `installment_orders`, `installment_payments` | Khoản thanh toán (`COD / BANK_TRANSFER / INSTALLMENT / CARD`; `PENDING / PAID / REFUND_PENDING / REFUNDED / CANCELLED`; tài khoản nhận hoàn; `checkout_session_id` Stripe); nhật ký tiền về từ ngân hàng (`MATCHED / UNMATCHED / REVIEW / RESOLVED / IGNORED`); đối tác, bảng phí theo kỳ hạn; hồ sơ trả góp (phí, tiền thực nhận, `SETTLED`); các kỳ thu |
+| **Hậu mãi** | `warranties`, `warranty_requests`, `maintenance_requests`, `return_requests`, `return_items`, `service_request_images`, view `service_requests_view` | Phiếu bảo hành theo dòng đơn; ba loại yêu cầu với trạng thái và lý do từ chối; từng món trả (`restocked`: đã cộng lại kho chưa); ảnh đính kèm; view gộp ba loại để lọc / phân trang ở DB |
+| **Chi nhánh, nhân sự, kho** | `stores`, `employees`, `employee_assignments`, `sales_records`, `inventory`, `stock_movements`, `suppliers`, `purchase_receipts`, `purchase_receipt_items`, `stock_transfers`, `stock_transfer_items` | Chi nhánh; hồ sơ nhân viên; lịch sử phân công; doanh số và hoa hồng mỗi đơn (`order_id unique`); **tồn kho** từng chi nhánh × phiên bản; **sổ kho** (`IN / OUT / ADJUSTMENT / RETURN / TRANSFER_OUT / TRANSFER_IN`, gắn đơn / phiếu / người làm); nhà cung cấp; phiếu nhập (`DRAFT / COMPLETED / CANCELLED`); phiếu chuyển (`DRAFT / IN_TRANSIT / RECEIVED / CANCELLED`) |
+| **Giám sát, thông báo, cấu hình** | `audit_logs`, `staff_notifications`, `staff_notification_reads`, `shipping_fee_rules`, `content_pages` | Nhật ký thao tác (không khoá ngoại tới `users` để còn nguyên khi tài khoản bị xoá); chuông nội bộ theo chi nhánh; đã đọc riêng từng người; phí giao theo tỉnh; trang chính sách / giới thiệu |
+| **Khuyến mãi** | `promotions`, `promotion_products`, `vouchers`, `voucher_categories`, `voucher_usages`, `combos`, `combo_items`, `order_combos`, `loyalty_transactions` | Chương trình có thời hạn và mức giảm từng sản phẩm; voucher (`used_count`, `per_customer_limit`); lượt dùng (`released_at` = đã trả lượt); combo; combo đã áp cho đơn; sổ điểm (`EARN / REDEEM / REDEEM_BACK / REVOKE / ADJUST`, kèm `balance_after`) |
+| **Đánh giá, hỏi đáp, liên hệ** | `reviews`, `review_likes`, `review_images`, `product_questions`, `stock_subscriptions`, `contact_requests`, `support_tickets` | Đánh giá, lượt "Hữu ích", ảnh; câu hỏi sản phẩm (hiện công khai khi đã trả lời); đăng ký báo có hàng (unique `(user_id, variant_id)`); tin liên hệ (`NEW / IN_PROGRESS / RESOLVED`) |
+| **Khuyến nghị, chatbot** | `user_interactions`, `recommendations`, `user_preferences`, `product_relations`, `recommendation_evaluations`, `recommendation_evaluation_rows`, `chat_sessions`, `chat_messages`, `kb_chunks` | Hành vi (`VIEW / CLICK / LIKE / ADD_TO_CART / PURCHASE`); nhật ký gợi ý (có `clicked_at`); bảng hỏi sở thích; quan hệ mua kèm / nâng cấp; kết quả đánh giá offline; phiên chat và tin nhắn; **kho tri thức vector** (`embedding vector(384)`, chỉ mục HNSW cosine, `search_tsv` GIN) |
+
+> Ghi chú trung thực: `support_tickets` có trong schema nhưng em đã tìm trong `backend/Tech/src/main` và không thấy mã nào dùng (luồng liên hệ dùng `contact_requests`). Bảng này đang thừa.
+
+**Bốn view**
+`v_products_full` (sản phẩm + thương hiệu + danh mục, bỏ sản phẩm đã xoá mềm), `v_sales_by_store` (doanh số theo chi nhánh), `v_customer_stats` (thống kê khách), `service_requests_view` (gộp bảo hành, bảo trì, đổi trả). Báo cáo thật dùng truy vấn riêng ở `repository/report`; hai view thống kê là phụ trợ.
+
+### D4. Ví dụ: một đơn chuyển khoản đi qua những bảng nào
+
+| Bước | Bảng được ghi |
+|---|---|
+| Đặt hàng (`POST /orders`, một giao dịch) | đọc `carts` / `cart_items` (khoá giỏ), `product_variants`, `inventory` (chọn chi nhánh, chưa trừ), `promotions`, `combos`, `vouchers` (khoá dòng); ghi `orders`, `order_items`, `order_combos`, `voucher_usages`, `loyalty_transactions` (điểm dùng), `customer_profiles`, `payments` (`PENDING`), `order_status_history`, `user_interactions` (`PURCHASE`); xoá `cart_items` |
+| Webhook ngân hàng | ghi `bank_transactions` (`MATCHED` hoặc `REVIEW` / `UNMATCHED`); `payments` → `PAID`; `loyalty_transactions` (`EARN`), `customer_profiles` (điểm, chi tiêu, hạng); `email_log` |
+| Xác nhận đơn | khoá `orders`, `inventory`; ghi `order_items.unit_cost`, `inventory.quantity` giảm, `stock_movements` (`OUT`), `order_status_history`, `staff_notifications` nếu sắp hết |
+| Giao hàng | `orders.delivered_at`, `warranties`, `sales_records` (hoa hồng), `order_status_history` |
+| Mọi thao tác của nhân viên | `audit_logs` (sau khi phản hồi 2xx) |
+
+### D5. Khoá, giao dịch và đồng thời
+
+Khoá bi quan (`PESSIMISTIC_WRITE`, tức `SELECT … FOR UPDATE`) được dùng ở: giỏ (`CartRepository`, chống đặt trùng), đơn (`OrderRepository`, đổi trạng thái / huỷ), tồn kho (`InventoryRepository`, khoá các dòng của một chi nhánh theo thứ tự mã phiên bản để hai giao dịch không khoá chéo), voucher (`VoucherRepository`), sản phẩm (`ProductRepository`, theo thứ tự id), giao dịch ngân hàng, phiếu nhập, phiếu chuyển, chi nhánh, hồ sơ khách, nhân viên và ba loại yêu cầu hậu mãi. Lựa chọn: khoá bi quan vì tranh chấp (tồn kho, voucher lượt cuối) có thật và mất tiền / bán trùng nếu sai; đánh đổi là xếp hàng, chậm hơn một chút.
+
+### D6. Chỉ mục và hiệu năng
+
+Chỉ mục theo khoá ngoại và truy vấn thường gặp: `orders(user_id)`, `orders(status)`, `orders(store_id)`, `orders(order_date)`, `order_status_history(order_id, changed_at)`, `payments(order_id / status)`, `user_interactions(user_id, product_id, interaction_type, timestamp)`, `inventory(store_id)`, `stock_movements(store_id, created_at)`, `audit_logs(created_at desc / user_id / entity_type)`, `loyalty_transactions(user_id, id desc)`, `reviews(product_id, created_at desc)`, chỉ mục GIN `to_tsvector('english', name)` cho tên sản phẩm, HNSW cho vector. Báo cáo doanh thu dùng chỉ mục từng phần theo `delivered_at` để chỉ quét đơn đã giao.
+
+### D7. Postgres không làm gì (nói thẳng)
+
+- Không tự kiểm luồng trạng thái đơn (Java làm); không tự đảo hoa hồng khi trả hàng; không có phân vùng, sao lưu tự động hay replica trong cấu hình Docker này; `timestamp` không múi giờ; không có Flyway nên migration áp tay.
+
+---
+
+## E. Redis: làm gì trong dự án và lưu dữ liệu thế nào
+
+### E1. Vai trò của Redis
+
+Redis 7 (`redis:7-alpine`, chạy bằng `StringRedisTemplate`, mọi giá trị là chuỗi) giữ **dữ liệu tạm, mất được mà không mất nghiệp vụ**. Nó làm bốn việc:
+
+1. **Cache đọc** cho dữ liệu đọc nhiều, ít đổi (danh mục, thương hiệu, trang sản phẩm, ảnh, phiên bản, thông số, báo cáo) để giảm tải PostgreSQL.
+2. **Phiên đăng nhập có thể thu hồi:** lưu refresh token (dưới dạng băm).
+3. **Token đặt lại mật khẩu** có hạn 30 phút, dùng một lần.
+4. **Bộ đếm chống lạm dụng:** khoá đăng nhập, giới hạn đăng ký / làm mới token, liên hệ, chatbot, gợi ý tìm kiếm, và số email gửi tới mỗi địa chỉ.
+
+Redis **không** lưu: đơn, tiền, kho, giỏ hàng, điểm (đều ở PostgreSQL). Backend cấu hình `SPRING_DATA_REDIS_HOST: redis`; compose không đặt mật khẩu cho Redis và có mở cổng `6379` ra máy chủ (chấp nhận được cho máy phát triển, cần chặn khi chạy thật).
+
+### E2. Bảng khoá Redis
+
+| Khoá | Kiểu | Hạn (TTL) | Nội dung | Ai ghi / đọc |
+|---|---|---|---|---|
+| `cache:<tên>:<phiên bản>:<khoá>` | chuỗi JSON | danh mục / thương hiệu 1 giờ (`catalog-ttl`); sản phẩm, phiên bản, ảnh, thông số 10 phút (`product-ttl`); báo cáo 5 phút (`report-ttl`) | Kết quả đã tính của truy vấn đọc | `ReadCache` |
+| `cache:<tên>:ver` | số nguyên | không hạn | Số phiên bản của một nhóm cache; tăng lên để vô hiệu cả nhóm | `ReadCache.evictAll` |
+| `auth:refresh:<SHA-256 của token>` | chuỗi | 7 ngày (`refreshTokenTtl`) | `userId` của chủ token | `RefreshTokenService` |
+| `auth:user-refresh:<userId>` | tập hợp (set) | 7 ngày, gia hạn mỗi lần cấp | Các băm token của user, để thu hồi hàng loạt | `RefreshTokenService.revokeAll` |
+| `auth:login-fail:<đối tượng>` | số đếm | 15 phút từ lần sai đầu | Số lần sai mật khẩu | `LoginAttemptLimiter` |
+| `auth:login-lock:<đối tượng>` | chuỗi | 15 phút | Dấu "đang bị khoá" | `LoginAttemptLimiter` |
+| `auth:password-reset:<băm token>` | chuỗi | 30 phút | `userId` | `PasswordResetService` |
+| `auth:password-reset-user:<userId>` | chuỗi | 30 phút | Băm token hiện hành (để yêu cầu mới xoá token cũ) | `PasswordResetService` |
+| `auth:password-reset-email:<…>` | số đếm | 1 giờ | Số lần yêu cầu đặt lại cho một email | `PasswordResetService` |
+| `ratelimit:<tên>:<IP>` | số đếm | theo cấu hình (đăng ký 1 giờ, 10 lần / IP; làm mới token) | Giới hạn theo IP | `AuthRequestRateLimiter` |
+| `ratelimit:suggest:<IP>` | số đếm | `suggest-window` (1 phút) | Giới hạn gợi ý tìm kiếm | `SearchRateLimiter` |
+| `contact:ip:<IP>`, `contact:email:<…>` | số đếm | 1 giờ (10 lần / IP, 3 lần / email) | Giới hạn form liên hệ | `ContactRateLimiter` |
+| `chat:user:<id>` / `chat:ip:<IP>` | số đếm | 1 giờ | Giới hạn tin nhắn chatbot | `ChatRateLimiter` |
+| `mail:to:<SHA-256 của địa chỉ>` | số đếm | 1 giờ (mặc định tối đa 12 mail / địa chỉ) | Giới hạn số mail gửi tới một người | `MailRateLimiter` |
+
+Đối tượng của khoá đăng nhập là `u<userId>` nếu có tài khoản, hoặc `x<băm của tên đăng nhập gõ vào>` nếu không có: phản hồi không tiết lộ tài khoản nào tồn tại.
+
+### E3. Cách các cơ chế Redis hoạt động
+
+**Cache đọc có phiên bản (`ReadCache`)**
+1. Đọc: tra `cache:<tên>:<ver>:<khoá>`; có thì trả JSON; không có thì chạy truy vấn thật, lưu kèm TTL (kết quả `null` không lưu).
+2. Vô hiệu một mục: xoá khoá đó; vô hiệu cả nhóm: **tăng `cache:<tên>:ver`**, các mục cũ không còn được tra tới và tự hết hạn.
+3. Việc xoá chạy **sau khi giao dịch commit** (`afterCommit`) để người đọc khác không nạp lại dữ liệu cũ trong lúc giao dịch chưa xong.
+4. Redis lỗi hoặc JSON lỗi: chỉ ghi log và **đọc thẳng PostgreSQL**; cache không thể làm cửa hàng ngừng bán. Tắt hẳn bằng `app.cache.enabled=false`.
+5. Nhóm cache: `categories`, `brands`, `category-brands`, `product`, `variants`, `images`, `specs`, `report`. **Tồn kho không cache.**
+
+**Refresh token**
+- Cấp: sinh 32 byte ngẫu nhiên, trả cho trình duyệt bản gốc, **chỉ lưu SHA-256** làm khoá (lộ Redis cũng không dùng được token).
+- Đổi: `consume` dùng `GETDEL` (đọc và xoá nguyên tử) nên **mỗi token dùng một lần** (xoay vòng); sau đó cấp token mới.
+- Thu hồi: đăng xuất xoá một token; đổi mật khẩu, khoá tài khoản, đổi vai trò, chuyển chi nhánh, cho nghỉ gọi `revokeAll` xoá mọi token của user qua tập `auth:user-refresh:<id>`.
+- Access token JWT (30 phút) **không** lưu trong Redis; việc kiểm quyền mỗi request đọc từ PostgreSQL.
+
+**Khoá đăng nhập**
+`INCR auth:login-fail:<đối tượng>`; lần đầu đặt hạn 15 phút; đủ 5 lần thì ghi `auth:login-lock:<đối tượng>` 15 phút, xoá bộ đếm và trả 429. Khi đang khoá, đúng mật khẩu cũng bị từ chối. Đăng nhập thành công thì xoá bộ đếm sai. **Redis lỗi thì cho đăng nhập qua** (chỉ log), tức bộ giới hạn "mở khi lỗi" để không chặn cửa hàng.
+
+**Bộ đếm giới hạn**
+Mẫu chung: `INCR key`; nếu kết quả là 1 thì `EXPIRE key <cửa sổ>`; vượt ngưỡng thì từ chối (429, kèm số phút còn lại). Đây là *cửa sổ cố định* đơn giản, không phải cửa sổ trượt.
+
+**Đặt lại mật khẩu**
+Yêu cầu: token ngẫu nhiên → lưu `auth:password-reset:<băm>` → xoá token cũ nếu có (qua `auth:password-reset-user`) → gửi mail ở luồng riêng. Đặt lại: `GETDEL` token (dùng một lần) → đổi mật khẩu → `revokeAll` mọi phiên.
+
+### E4. Điều gì xảy ra khi Redis mất hoặc khởi động lại
+
+| Thành phần | Hậu quả |
+|---|---|
+| Cache đọc | Tự nạp lại từ PostgreSQL, chậm hơn một lúc, không sai |
+| Refresh token | Mất hết: mọi khách phải đăng nhập lại khi access token (30 phút) hết hạn |
+| Token đặt lại mật khẩu đang chờ | Mất; khách yêu cầu lại |
+| Bộ đếm khoá đăng nhập, giới hạn tốc độ | Về 0; có thể thử mật khẩu lại ngay; mail / liên hệ được gửi lại từ đầu cửa sổ |
+| Đơn, tiền, kho, giỏ, điểm | **Không ảnh hưởng** (không nằm trong Redis) |
+
+Compose không gắn volume đặt tên cho Redis; coi Redis là bộ nhớ tạm, đừng đặt dữ liệu nghiệp vụ vào đó.
+
+---
+
+## F. PostgreSQL và Redis phân vai thế nào
+
+| Dữ liệu | Ở đâu | Vì sao |
+|---|---|---|
+| Đơn, thanh toán, tồn kho, điểm, tài khoản, hậu mãi, nhật ký | PostgreSQL | Cần bền vững, toàn vẹn, truy vấn quan hệ, giao dịch |
+| Danh mục, trang sản phẩm, báo cáo đã tính | Redis (cache) + PostgreSQL (gốc) | Đọc nhiều, chấp nhận cũ tối đa 10 phút – 1 giờ, tự xoá khi đổi |
+| Refresh token | Redis | Cần hết hạn tự động, thu hồi nhanh, tra theo khoá; mất thì chỉ đăng nhập lại |
+| Bộ đếm lạm dụng | Redis | `INCR` + `EXPIRE` nguyên tử, nhanh, không cần lưu bền |
+| Tồn kho, giá | PostgreSQL (luôn đọc mới) | Sai lệch gây bán trùng / sai tiền |
+| Vector chatbot | PostgreSQL (pgvector) | Cùng một database, không thêm hệ thống vector riêng |
+
+Nguyên tắc: **PostgreSQL là nguồn sự thật; Redis chỉ tăng tốc và giữ trạng thái ngắn hạn.** Mất Redis thì mất tiện lợi, không mất dữ liệu.
+
+---
+
+## G. Câu hỏi bảo vệ về nghiệp vụ
+
+Mỗi câu có đáp án ngắn để nói; chỗ đánh dấu **(nói thẳng)** là điểm yếu nên tự nêu trước.
+
+### G1. Vai trò và phân quyền
+
+**Q1. Hệ thống có mấy vai trò, mỗi vai trò làm được gì?**
+Bốn vai trò: CUSTOMER mua hàng và hậu mãi của mình; STAFF xử lý đơn, trả góp, hậu mãi, kho của chi nhánh được gán; BRANCH_MANAGER như STAFF cộng doanh thu chi nhánh và quản lý nhân viên chi nhánh; ADMIN toàn hệ thống nhưng với đơn, trả góp, hậu mãi chỉ xem và điều phối. Chi tiết ở A2, B1–B4.
+
+**Q2. Vì sao ADMIN không được xử lý đơn?**
+Để tách quyền: người điều hành hệ thống không đồng thời chạm vào tiền và hàng của từng đơn. ADMIN chỉ đổi chi nhánh xử lý của đơn `PENDING`; thao tác khác trả 403 `ADMIN_READ_ONLY`, kể cả khi tài khoản đó có thêm quyền STAFF.
+
+**Q3. Nhân viên chi nhánh A có xem được đơn chi nhánh B không?**
+Không. `StoreAccessGuard` đọc vai trò và phân công chi nhánh hiện tại từ database ở mỗi request; ngoài phạm vi trả 403 `ACCESS_DENIED`; chưa được gán chi nhánh thì `NO_ACTIVE_STORE_ASSIGNMENT`. Giao diện ẩn nút chỉ là tiện lợi, chặn thật nằm ở backend.
+
+**Q4. Vì sao đọc quyền từ database ở mỗi request mà không tin vai trò trong token?**
+Vì đổi vai trò, chuyển chi nhánh, khoá tài khoản phải có hiệu lực ngay, trong khi access token còn hạn tới 30 phút. Đổi lại mỗi request tốn thêm một truy vấn quyền.
+
+**Q5. Quản lý chi nhánh khác nhân viên ở đâu, ai tuyển ai?**
+Quản lý xem doanh thu và báo cáo chi nhánh mình, tuyển STAFF và cho nhân viên chi nhánh mình nghỉ. Quản lý chỉ tuyển STAFF vào chi nhánh mình (`ROLE_NOT_ASSIGNABLE`); ADMIN tuyển STAFF hoặc quản lý ở mọi chi nhánh và tạo ADMIN. Mỗi chi nhánh tối đa một quản lý.
+
+**Q6. Làm sao không tự khoá mình ra khỏi hệ thống?**
+Hệ thống từ chối tắt, xoá hoặc hạ quyền ADMIN cuối cùng đang hoạt động (`LAST_ADMIN`). **(nói thẳng)** Nếu ADMIN duy nhất quên mật khẩu thì tài khoản nhân sự không có luồng quên mật khẩu qua email; phải nhờ ADMIN khác hoặc can thiệp ở mức vận hành.
+
+**Q7. Nhân viên nghỉ việc hoặc chuyển chi nhánh thì quyền ra sao?**
+Phân công cũ kết thúc, phân công mới mở (lịch sử giữ), và refresh token của họ bị xoá khỏi Redis nên quyền mới có hiệu lực ngay. Nhật ký thao tác và hoa hồng cũ vẫn mang tên họ.
+
+### G2. Đặt hàng và giá
+
+**Q8. Khi khách bấm "Đặt hàng", chuyện gì xảy ra?**
+Một giao dịch duy nhất: khoá giỏ, kiểm từng dòng còn bán được, chọn chi nhánh đủ hàng, tạo đơn `PENDING` chụp giá lúc đặt, tính combo → voucher → điểm → phí giao, ghi voucher / điểm / lịch sử / khoản thanh toán / hành vi mua, xoá giỏ; sau commit mới gửi email. Lỗi bước nào thì lui cả giao dịch. Xem C5.
+
+**Q9. Đặt hàng có trừ kho không? Hai người cùng đặt chiếc cuối cùng thì sao?**
+Không trừ kho khi đặt; chỉ khi nhân viên xác nhận. Cả hai đều đặt được; khi xác nhận, khoá tồn kho xếp hàng hai lần xác nhận: đơn đầu trừ kho, đơn sau nhận `INSUFFICIENT_STOCK` và ở lại `PENDING` để ADMIN đổi chi nhánh hoặc huỷ. **(nói thẳng)** Khách thứ hai chỉ biết hết hàng ở bước xác nhận.
+
+**Q10. Vì sao không tin giá từ trình duyệt?**
+Request đặt hàng không mang giá; server đọc giỏ và tính lại giá từng phiên bản (lấy thấp hơn giữa giá giảm thủ công và khuyến mãi đang chạy). Nếu tin giá từ trình duyệt thì khách sửa request mua 1đ. Đơn đã đặt giữ nguyên giá.
+
+**Q11. Thứ tự giảm giá và vì sao cố định?**
+Khuyến mãi sản phẩm → combo → voucher → điểm; phí giao tính riêng, không giảm, không tính điểm. Cố định để cùng một giỏ luôn ra cùng một số và để các mức trần (điểm tối đa 10%, giảm tối đa của voucher) có nghĩa rõ.
+
+**Q12. Hai khách cùng dùng voucher chỉ còn một lượt thì sao?**
+`VoucherRepository` khoá dòng voucher (`FOR UPDATE`) rồi mới kiểm điều kiện và tăng `used_count`, nên hai giao dịch xếp hàng; người sau nhận `VOUCHER_NOT_APPLICABLE`. Lượt mỗi khách đếm các dòng `voucher_usages` chưa có `released_at`.
+
+**Q13. Chi nhánh xử lý đơn được chọn thế nào, có dùng bản đồ không?**
+Không dùng bản đồ. `NearestStoreResolver` chọn chi nhánh đang mở, **đủ hàng cho cả đơn**, khớp chữ quận / thành phố của địa chỉ giao nhất (quận + thành phố 3 điểm, quận 2, thành phố 1); hoà thì chọn nơi còn nhiều hàng hơn rồi mã nhỏ nhất. **(nói thẳng)** Địa chỉ sai chính tả thì điểm 0; không chi nhánh nào đủ cả đơn thì từ chối `OUT_OF_STOCK`, không tách đơn. Nên diễn đạt "chi nhánh khớp địa chỉ nhất và còn đủ hàng" thay vì "gần nhất".
+
+**Q14. Khách đổi ý ở trang QR, bấm Back thì mất giỏ không?**
+Không. Đơn chuyển khoản / thẻ chưa trả có nút **Huỷ thanh toán**: đơn huỷ, trả lượt voucher, đúng các sản phẩm của đơn quay lại giỏ. Bấm Back thì giỏ nhắc đơn đang chờ thanh toán với hai lựa chọn.
+
+### G3. Thanh toán
+
+**Q15. Chuyển khoản VietQR: tiền về thì đơn biết bằng cách nào?**
+Nội dung chuyển khoản là mã đơn `DH` + 8 số. Ngân hàng / dịch vụ trung gian gọi webhook (kiểu SePay, kèm khoá bí mật); backend chỉ nhận tiền vào, bỏ qua `external_id` đã có, kiểm đúng số tài khoản nhận, đọc mã đơn, khoá đơn, kiểm đúng hình thức, đang chờ và **đúng số tiền** thì `payments` → `PAID`, `bank_transactions` → `MATCHED`. Không khớp thì giữ ở trang Đối soát cho ADMIN.
+
+**Q16. Khách chuyển thiếu, thừa hoặc sai nội dung thì sao?**
+Không tự xác nhận. Giao dịch được lưu `REVIEW` / `UNMATCHED` kèm lý do; ADMIN gán thủ công (có thể chấp nhận số tiền khác kèm lý do) hoặc bỏ qua (bắt buộc ghi lý do), thao tác có nhật ký.
+
+**Q17. Webhook bị gửi lặp hoặc giả mạo?**
+Lặp: `bank_transactions.external_id` là `unique`, đã có thì bỏ qua và trả OK. Giả mạo: webhook xác thực bằng khoá bí mật; số tài khoản không phải của cửa hàng bị xếp `UNMATCHED`. **(nói thẳng)** Chế độ trình diễn có ô giả lập tiền về và tự xác nhận sau một phút; phải tắt khi chạy thật.
+
+**Q18. Vì sao không tin trang "thanh toán thành công" của Stripe?**
+Địa chỉ quay về khách sửa được. Backend hỏi lại Stripe phiên đã trả chưa và kiểm đúng số tiền và đơn vị tiền rồi mới ghi `PAID`; webhook Stripe thêm kiểm chữ ký. Chỉ dùng khoá thử, không trừ tiền thật.
+
+**Q19. Trả góp 0%: luồng và ai chịu phí?**
+Khách chọn đối tác và kỳ hạn (đơn từ 3.000.000đ) → hồ sơ `PENDING_APPROVAL` → đối tác duyệt hoặc từ chối qua webhook → duyệt thì chốt phí (`fee_percent`, `fee_amount`, `net_amount`), đơn coi như đã thanh toán và được xác nhận → giao xong, đối tác chuyển tiền, nhân viên ghi `SETTLED`. Cửa hàng chịu phí và nhận số còn lại. Đối tác là mô phỏng.
+
+**Q20. Hoàn tiền có tự chuyển tiền không?**
+Không. Khoản chuyển `REFUND_PENDING`; nhân viên hoàn **ngoài hệ thống** rồi bấm xác nhận (ghi người, giờ). Khách huỷ đơn chuyển khoản đã trả phải nhập tài khoản nhận hoàn. **(nói thẳng)** Hệ thống quản lý sổ sách, chưa nối ngân hàng để chi tiền.
+
+**Q21. Đơn chuyển khoản treo mãi không trả thì sao?**
+**(nói thẳng)** Chưa có tác vụ tự huỷ đơn quá hạn (backend chỉ có hai `@Scheduled`: `StockAlertJob`, `WishlistPriceAlertJob`). Khách hoặc nhân viên huỷ tay; đếm ngược trên trang QR chỉ là hiển thị. Hướng cải tiến: tác vụ định kỳ huỷ đơn chuyển khoản / thẻ `PENDING` quá N giờ.
+
+### G4. Vòng đời đơn, kho
+
+**Q22. Đơn có những trạng thái nào, ai chuyển, có nhảy cóc được không?**
+`PENDING → CONFIRMED → SHIPPING → DELIVERED`, `CANCELLED` từ `PENDING` / `CONFIRMED`. Nhân viên / quản lý chi nhánh chuyển; `canMoveTo` chặn nhảy bước (`INVALID_ORDER_STATUS`); khách chỉ tự huỷ khi `PENDING`. Mỗi bước khoá đơn nên hai người cùng bấm sẽ xếp hàng.
+
+**Q23. Xác nhận, giao, huỷ đơn mỗi bước làm gì?**
+Xác nhận: kiểm thanh toán / trả góp đã duyệt, chốt giá vốn từng dòng, trừ kho + sổ kho `OUT`. Giao: `delivered_at`, COD thành `PAID` và tích điểm, phát phiếu bảo hành, ghi hoa hồng. Huỷ: hoàn kho đúng số đã trừ (`RETURN`), xử lý khoản thanh toán, trả lượt voucher, hoàn điểm. Xem C7.
+
+**Q24. Nhập hàng và giá vốn tính thế nào, vì sao chốt giá vốn lúc xác nhận?**
+Phiếu nhập `DRAFT` sửa tự do; `COMPLETED` mới cộng tồn, ghi sổ kho, cập nhật giá vốn bình quân gia quyền = (tồn × giá vốn cũ + nhập × giá nhập) ÷ (tồn + nhập). Giá vốn đổi sau mỗi lần nhập nên phải **chốt vào dòng đơn lúc xác nhận** để lợi nhuận đơn cũ không đổi. **(nói thẳng)** Đơn xác nhận trước khi có giá vốn thì thiếu; báo cáo đếm riêng số sản phẩm chưa có giá vốn.
+
+**Q25. Chuyển kho giữa hai chi nhánh và hàng "đang trên đường" nằm đâu?**
+Phiếu `DRAFT → IN_TRANSIT → RECEIVED` (hoặc `CANCELLED`): gửi thì tồn bên gửi giảm ngay, nhận thì tồn bên nhận tăng, huỷ phiếu đang chuyển thì hàng về bên gửi. Hàng đang chuyển không thuộc chi nhánh nào để tránh bán trùng. Sổ kho ghi `TRANSFER_OUT` / `TRANSFER_IN`, không tính là hàng nhập nên giá vốn không méo. **(nói thẳng)** Chưa có nhắc phiếu treo quá hạn.
+
+### G5. Hậu mãi, điểm, đánh giá
+
+**Q26. Trả hàng: điều kiện, luồng và số tiền hoàn?**
+Trong 7 ngày kể từ `delivered_at` (quy tắc cứng). Nhân viên duyệt → nhận hàng (chọn từng món còn bán được mới cộng lại kho, `return_items.restocked`) → hoàn tiền **đúng số khách đã trả** (sau voucher, điểm, combo). Điểm đã dùng hoàn lại, điểm đã tích tương ứng bị trừ.
+
+**Q27. Phiếu bảo hành sinh khi nào?**
+Khi đơn sang `DELIVERED`, theo số tháng bảo hành của sản phẩm tính từ ngày giao, mỗi dòng đơn một phiếu (`warranties.order_item_id unique`). Khách chỉ gửi yêu cầu khi còn hạn và chỉ một yêu cầu đang mở cho mỗi dòng đơn.
+
+**Q28. Điểm tích khi nào, tính thế nào, hạng có bị hạ không?**
+1 điểm / 10.000đ tiền hàng thực trả × hệ số hạng, tích khi đơn đã thanh toán (COD thì khi giao). Dùng 1 điểm = 1.000đ, tối đa 10% giá trị hàng. Hạng theo tổng chi tiêu (Bạc 50 triệu, Vàng 150 triệu, Kim cương 300 triệu; ADMIN chỉnh được); hạng đã đạt không bị hạ, kể cả khi sau đó huỷ / trả hàng.
+
+**Q29. "Đã mua hàng" trên đánh giá kiểm thế nào, đánh giá xấu xử lý ra sao?**
+Nhãn suy ra từ đơn đã giao của chính người viết, không do người viết tự khai. Đánh giá hiện ngay; ADMIN ẩn vi phạm kèm lý do (`hidden_reason` bắt buộc khi ẩn) và điểm sản phẩm tính lại ngay. **(nói thẳng)** Không duyệt trước nên đánh giá xấu có thể hiện một thời gian.
+
+### G6. Báo cáo, nhật ký, vận hành
+
+**Q30. Doanh thu tính từ đâu, hoa hồng ghi cho ai?**
+Doanh thu từ đơn `DELIVERED` theo `delivered_at`; hoàn tiền theo ngày hoàn tất. Hoa hồng 1% tổng đơn, ghi lúc giao cho nhân viên đã xác nhận đơn (`sales_records`). **(nói thẳng)** Hoa hồng không tự bị trừ khi đơn bị trả hàng.
+
+**Q31. Nhật ký thao tác ghi gì, có đủ làm bằng chứng không?**
+Mỗi request ghi (POST / PUT / PATCH / DELETE) thành công của nhân sự thành một dòng `audit_logs` (ai, vai trò, giờ, hành động, IP, dữ liệu đã che mật khẩu / thẻ / CCCD / token); chỉ ADMIN xem; chỉ thêm. **(nói thẳng)** Ghi đồng bộ sau thao tác và lỗi ghi bị bỏ qua nên có thể mất dòng; lượt chỉ xem không ghi.
+
+**Q32. Email đơn hàng gửi thế nào để không làm hỏng đơn?**
+Đổi trạng thái phát sự kiện; mail dựng và gửi sau khi giao dịch commit, trên luồng riêng; mỗi mail ghi `email_log` (`SENT / FAILED / SKIPPED`). Mail không chứa số điện thoại hay địa chỉ chi tiết; liên kết theo dõi đơn chứa mã ngẫu nhiên 64 ký tự (`orders.tracking_token`).
+
+**Q33. Chatbot có xem được đơn của người khác không?**
+Không: công cụ chatbot gọi backend bằng chính token của khách nên vẫn bị kiểm quyền như request thường (đơn người khác trả 404). Thêm giỏ hoặc huỷ đơn luôn cần khách bấm xác nhận. AI ngừng thì cửa hàng vẫn bán, chatbot trả lời theo từ khoá hoặc báo tạm ngưng.
+
+**Q34. Em tự đánh giá điểm yếu lớn nhất của nghiệp vụ là gì?**
+Xem mục I1: chưa nối dịch vụ thật (hoàn tiền, vận chuyển, trả góp, ngân hàng mô phỏng), thiếu tác vụ tự động (huỷ đơn treo, nhắc phiếu chuyển kho / đơn giao quá lâu), đặt hàng không giữ hàng và không tách đơn, đăng ký không xác minh email, hoa hồng không bị đảo khi trả hàng.
+
+---
+
+## H. Câu hỏi bảo vệ về PostgreSQL và Redis
+
+### H1. PostgreSQL: thiết kế
+
+**Q35. Vì sao chọn PostgreSQL, vì sao không MySQL hoặc NoSQL?**
+Dữ liệu bán hàng có quan hệ chặt (đơn – dòng đơn – thanh toán – kho) và cần giao dịch ACID và khoá dòng, nên chọn cơ sở dữ liệu quan hệ. PostgreSQL thêm `pgvector` (lưu vector chatbot cùng database, không cần hệ thống vector riêng), partial unique index, `check`, `jsonb`, `tsvector`. Đánh đổi: phải tự quản migration.
+
+**Q36. Hibernate `ddl-auto: validate` nghĩa là gì, vì sao không để tự tạo bảng?**
+Hibernate chỉ kiểm entity khớp bảng, không sửa. Cấu trúc do `techshopping.sql` quyết định để ràng buộc (check, partial index, trigger-like quy tắc, view, extension) nằm trong SQL chứ không phụ thuộc cách Hibernate sinh. Đổi cấu trúc là chạy migration thủ công.
+
+**Q37. Database được tạo thế nào khi chạy Docker lần đầu và khi đã có dữ liệu?**
+Compose gắn các file vào `docker-entrypoint-initdb.d`, **chỉ chạy khi volume `postgres_data` trống**: schema, database test, dữ liệu mẫu. Database cũ phải chạy tay các file `database/migrations/*.sql` theo thứ tự trong `README.md` của thư mục đó.
+
+**Q38. Vì sao `product_variants` giữ giá, tồn kho, giá vốn mà không phải `products`?**
+Một máy có nhiều lựa chọn (RAM, bộ nhớ, màu) với giá và số hàng khác nhau; giỏ, dòng đơn, tồn kho, phiếu nhập đều theo mã phiên bản. `products` giữ thông tin chung (tên, thương hiệu, danh mục, mô tả). Cột `products.base_price / stock_quantity` còn tồn tại nhưng nguồn sự thật cho bán hàng là phiên bản và bảng `inventory`.
+
+**Q39. Tồn kho lưu thế nào, làm sao truy vết thay đổi?**
+`inventory(store_id, variant_id, quantity)` khoá ghép, `quantity >= 0`. Mọi biến động ghi thêm một dòng `stock_movements` (loại, số thay đổi, đơn / phiếu / người làm). Nhờ sổ kho, huỷ đơn hoàn đúng số đã trừ và có thể đối chiếu lại. **(nói thẳng)** Bảng `products` và `product_variants` vẫn còn cột `stock_quantity`; API trả `stockQuantity` (xem `dto/response/product/ProductResponse`) nhưng nguồn sự thật để trừ / hoàn kho là `inventory`. Nên mở `ProductResponse` kiểm cách tính trước khi nói con số này lấy từ đâu.
+
+**Q40. Vì sao dùng `decimal(15,2)` cho tiền?**
+Số thập phân chính xác, không có sai số làm tròn của số thực; 15 chữ số đủ cho giá trị đơn lớn.
+
+**Q41. Đơn hàng lưu "bản sao" những gì và vì sao?**
+Tên, SĐT, địa chỉ người nhận, phí giao, tiền giảm; ở dòng đơn: giá lúc đặt, giảm voucher / combo / điểm, `unit_cost`; tên combo; thông tin xuất hoá đơn. Để lịch sử đơn không đổi khi khách sửa hồ sơ, admin đổi giá hoặc xoá combo.
+
+**Q42. Xoá người dùng hoặc sản phẩm thì dữ liệu liên quan thế nào?**
+Dùng **xoá mềm** (`users.deleted_at`, `products.deleted_at`); sản phẩm đã có đơn nên ngừng bán. Khoá ngoại không cho xoá cứng khi còn đơn. `audit_logs` cố ý không có khoá ngoại tới `users` để nhật ký còn nguyên khi tài khoản bị xoá.
+
+**Q43. Kể vài ràng buộc DB bảo vệ nghiệp vụ ngay cả khi mã Java sai.**
+`inventory.quantity >= 0`; `uq_payments_order_main` (mỗi đơn một khoản chính); `bank_transactions.external_id unique` (webhook lặp); `uq_employee_assignments_active` (một phân công đang hiệu lực); `uq_warranty_requests_open` (một yêu cầu bảo hành mở trên mỗi dòng đơn); `voucher_usages.order_id unique`; `check` trạng thái và `rejection_reason` bắt buộc khi từ chối; `reviews.rating 1–5`.
+
+**Q44. Trạng thái đơn hàng có `check` ở DB không?**
+**(nói thẳng)** Em chưa thấy `check` trạng thái trên bảng `orders`; luồng hợp lệ do Java kiểm (`canMoveTo`). Các bảng thanh toán, trả góp, hậu mãi, chuyển kho, phiếu nhập, giao dịch ngân hàng, liên hệ thì có `check`. Hướng cải tiến: thêm `check` trạng thái cho `orders`.
+
+**Q45. `timestamp` không múi giờ có vấn đề gì?**
+**(nói thẳng)** Cả hệ thống ngầm dùng một múi giờ; nếu triển khai nhiều múi giờ sẽ nhập nhằng (báo cáo theo ngày giao). Hướng cải tiến: `timestamptz`.
+
+### H2. PostgreSQL: giao dịch, khoá, hiệu năng
+
+**Q46. Đặt hàng là một giao dịch, sập giữa chừng thì sao?**
+`@Transactional` bao cả luồng: lỗi thì lui hết, không có đơn nửa vời, voucher hay điểm đã trừ nửa chừng. Email chỉ gửi sau commit nên không gửi mail cho đơn đã lui.
+
+**Q47. Em dùng khoá gì để chống đua nhau, ở đâu, vì sao bi quan?**
+`PESSIMISTIC_WRITE` (`SELECT … FOR UPDATE`) trên giỏ, đơn, tồn kho, voucher, sản phẩm, giao dịch ngân hàng, phiếu nhập / chuyển và yêu cầu hậu mãi. Vì tranh chấp thật (chiếc cuối cùng, lượt voucher cuối) và sai thì bán trùng hoặc mất tiền; chấp nhận xếp hàng.
+
+**Q48. Làm sao tránh deadlock khi xác nhận đơn nhiều dòng?**
+Khoá tồn kho theo **thứ tự mã phiên bản** (và khoá sản phẩm theo thứ tự id); hai giao dịch cùng khoá theo một thứ tự nên không khoá chéo nhau.
+
+**Q49. Huỷ đơn hoàn kho đúng số đã trừ bằng cách nào?**
+Đọc lại các dòng `OUT` của đơn trong `stock_movements` rồi ghi dòng `RETURN` và cộng lại `inventory` về đúng chi nhánh đã trừ. Đơn `PENDING` chưa trừ kho thì không có gì để hoàn.
+
+**Q50. Tìm kiếm sản phẩm dùng gì, có chỉ mục không?**
+Lọc theo từ khoá, danh mục, hãng, khoảng giá có phân trang (`ProductFilterSpecifications`); có chỉ mục GIN `to_tsvector('english', name)` và chỉ mục theo `category_id`, `brand_id`, `slug`, `is_active`. Đây là tìm văn bản của database, không phải tìm ngữ nghĩa; tìm theo ý là việc của chatbot.
+
+**Q51. Báo cáo doanh thu có chậm không, tối ưu thế nào?**
+Chỉ mục từng phần `orders(delivered_at) where status = 'DELIVERED'` và `return_requests(completed_at) where status = 'REFUNDED'`, chỉ mục doanh số theo chi nhánh / nhân viên; kết quả báo cáo cache Redis 5 phút.
+
+**Q52. pgvector dùng để làm gì, chỉ mục thế nào?**
+Bảng `kb_chunks` lưu đoạn tài liệu và `embedding vector(384)` (mô hình `multilingual-e5-small`); chỉ mục HNSW `vector_cosine_ops` để truy hồi gần đúng nhanh, cộng `search_tsv` (tsvector không dấu, tên nặng hơn nội dung) với GIN để tìm từ khoá; hai kết quả trộn lại (RAG lai). `metadata jsonb` để lọc.
+
+**Q53. Dữ liệu mẫu là thật hay giả?**
+Catalogue sản phẩm crawl thật từ Thế Giới Di Động (`Raw_data`, mã `TGDD-<id>`); khách, đơn, đánh giá mẫu là **dữ liệu minh hoạ** (email `@example.test`, mật khẩu chung `SampleOnly123!`), khách mô phỏng hành vi không đăng nhập được. Phải nói rõ khi trình bày số liệu doanh thu.
+
+**Q54. Có sao lưu, phục hồi không?**
+**(nói thẳng)** Trong cấu hình Docker này chỉ có volume `postgres_data`, chưa có sao lưu tự động hay replica. Khi chạy thật cần `pg_dump` định kỳ hoặc sao lưu volume; các migration "đổi dữ liệu thật" được ghi chú sao lưu trước.
+
+### H3. Redis
+
+**Q55. Redis dùng để làm gì trong dự án?**
+Bốn việc: cache đọc, refresh token, token đặt lại mật khẩu, bộ đếm giới hạn / khoá đăng nhập. Không lưu đơn, tiền, kho, giỏ, điểm. Xem E1–E2.
+
+**Q56. Vì sao refresh token lưu trong Redis chứ không trong PostgreSQL?**
+Cần hết hạn tự động (TTL 7 ngày), tra theo khoá nhanh, thu hồi hàng loạt qua tập `auth:user-refresh:<id>`, và mất thì chỉ phải đăng nhập lại. Lưu băm SHA-256 nên lộ Redis không lộ token dùng được. Đánh đổi: Redis chết là mất hết phiên.
+
+**Q57. "Xoay vòng" refresh token và `GETDEL` để làm gì?**
+Mỗi lần làm mới, token cũ bị `GETDEL` (đọc và xoá nguyên tử) nên chỉ dùng được một lần; ai đó chép được token cũ cũng không dùng lại. Hai request đồng thời cùng một token thì chỉ một cái thắng.
+
+**Q58. Access token có lưu trong Redis không? Khoá tài khoản có hiệu lực ngay không?**
+Access token JWT (30 phút) không lưu trong Redis. Hiệu lực ngay nhờ hai điều: kiểm quyền mỗi request đọc từ PostgreSQL (tài khoản bị khoá bị từ chối) và `revokeAll` xoá refresh token nên không cấp được access token mới.
+
+**Q59. Cache đọc hoạt động thế nào, giữ dữ liệu cũ bao lâu?**
+`ReadCache` tra `cache:<tên>:<ver>:<khoá>`; không có thì đọc PostgreSQL và lưu: danh mục / thương hiệu 1 giờ, sản phẩm / phiên bản / ảnh / thông số 10 phút, báo cáo 5 phút. Khi dữ liệu đổi thì xoá mục hoặc tăng số phiên bản của cả nhóm, và việc xoá chạy sau commit. Tồn kho không cache.
+
+**Q60. Vì sao xoá cache "sau khi commit"?**
+Nếu xoá trước commit, một request khác có thể đọc lại bản cũ từ database (giao dịch chưa xong) rồi nạp vào cache, và dữ liệu cũ kẹt tới hết TTL. Xoá sau commit loại trừ khả năng đó.
+
+**Q61. Tăng số phiên bản (`:ver`) thay vì xoá từng khoá, lợi gì?**
+Vô hiệu cả nhóm bằng một lệnh `INCR`, không phải quét khoá; các mục cũ không còn được tra đến và tự hết hạn.
+
+**Q62. Redis chết thì chuyện gì xảy ra?**
+Cache: đọc thẳng PostgreSQL (chậm hơn, vẫn đúng). Bộ giới hạn: mở khi lỗi (cho qua, chỉ log). Nhưng làm mới token không chạy được nên khách phải đăng nhập lại khi access token hết hạn, và quên mật khẩu không hoạt động. Mua bán, thanh toán, kho không phụ thuộc Redis. Xem E4.
+
+**Q63. Khoá đăng nhập hoạt động thế nào, vì sao khoá cả tên đăng nhập không tồn tại?**
+`INCR auth:login-fail:<đối tượng>` hạn 15 phút; đủ 5 lần thì đặt `auth:login-lock:<đối tượng>` 15 phút và trả 429, kể cả nhập đúng mật khẩu. Đối tượng là `u<id>` hoặc `x<băm tên gõ vào>`: tên không tồn tại cũng bị đếm và khoá như tên thật nên phản hồi không lộ tài khoản nào có thật.
+
+**Q64. Bộ giới hạn tốc độ là cửa sổ cố định hay trượt? Có điểm yếu không?**
+Cửa sổ cố định: `INCR`, lần đầu `EXPIRE`. Điểm yếu: ngay quanh biên cửa sổ có thể gửi gấp đôi; chấp nhận được cho mục đích chống lạm dụng thô. IP lấy từ request nên phía sau proxy cần cấu hình đúng địa chỉ gốc.
+
+**Q65. Token quên mật khẩu lưu thế nào, vì sao an toàn?**
+Token ngẫu nhiên; chỉ lưu bản băm trong Redis (`auth:password-reset:<băm>`) hạn 30 phút; dùng một lần (`GETDEL`); yêu cầu mới xoá token cũ; đặt lại xong thì thu hồi mọi phiên. Phản hồi luôn như nhau dù email có tồn tại hay không.
+
+**Q66. Trong Redis có dữ liệu nhạy cảm không? Có đặt mật khẩu Redis không?**
+Chỉ có băm token, mã người dùng, bộ đếm và JSON dữ liệu công khai đã cache; không có mật khẩu hay thẻ. **(nói thẳng)** Compose không đặt mật khẩu Redis và mở cổng 6379; chấp nhận cho máy phát triển, khi chạy thật phải đặt mật khẩu và không mở cổng ra ngoài.
+
+**Q67. Có dữ liệu nào vừa ở Redis vừa ở PostgreSQL không, sai lệch thì sao?**
+Chỉ cache đọc: bản gốc luôn ở PostgreSQL; sai lệch tối đa bằng TTL và được xoá chủ động khi sửa dữ liệu. Các dữ liệu khác (refresh token, bộ đếm) chỉ có ở Redis nên không có chuyện lệch.
+
+### H4. Câu hỏi tình huống về dữ liệu
+
+**Q68. Khách đặt hàng, trang web cache cũ vẫn hiện còn hàng thì sao?**
+Tồn kho không cache; khi đặt, backend kiểm lại từ PostgreSQL. Phần cache chỉ là thông tin sản phẩm (giá hiển thị, mô tả), mà giá tính tiền do server tính lại từ dữ liệu gốc.
+
+**Q69. Admin đổi giá mà trang chi tiết còn hiện giá cũ?**
+Đổi giá xoá mục cache sản phẩm / phiên bản sau commit nên bình thường mới ngay. Tối đa cũ trong 10 phút nếu có lỗi xoá cache (lỗi xoá chỉ được log). **(nói thẳng)** Khuyến mãi tự bắt đầu / kết thúc theo giờ không có sự kiện đổi dữ liệu nên giá hiển thị có thể lệch tới hết TTL; nên mở lại phần cache khuyến mãi nếu hội đồng hỏi.
+
+**Q70. Mất cả hai (PostgreSQL volume hỏng) thì sao?**
+Redis không giữ dữ liệu nghiệp vụ nên mất Redis không đáng ngại. Mất volume PostgreSQL là mất tất cả; phải phục hồi từ bản sao lưu, khi đó chưa có quy trình tự động (xem Q54).
+
+---
+
+## I. Điểm yếu nên tự nói trước và danh sách "mở file kiểm lại"
+
+### I1. Điểm yếu chung
+
+1. **Chưa nối dịch vụ thật:** hoàn tiền (làm tay), vận chuyển (chỉ có mã vận đơn), trả góp (đối tác mô phỏng), ngân hàng (webhook kiểu SePay có chế độ giả lập), Stripe (chỉ khoá thử).
+2. **Thiếu tác vụ tự động** (chỉ có 2 `@Scheduled`): không tự huỷ đơn chuyển khoản / thẻ treo, không nhắc phiếu chuyển kho, không nhắc đơn `SHIPPING` quá lâu.
+3. **Đặt hàng không giữ hàng, không tách đơn;** "gần nhất" chỉ khớp chữ quận / thành phố.
+4. **Đăng ký thường không xác minh email.**
+5. **Hoa hồng không bị đảo khi trả hàng;** nhật ký thao tác có thể mất dòng và không ghi lượt xem.
+6. **Khuyến nghị** nâng cấp / mua kèm chưa hơn đường cơ sở trên dữ liệu mô phỏng (`AI_Service/CauHoi.md`).
+7. **Chưa có xác thực hai lớp cho ADMIN;** khôi phục ADMIN duy nhất phải qua vận hành.
+8. **Dữ liệu:** `orders.status` không có `check`; `timestamp` không múi giờ; chưa có sao lưu tự động; Redis không mật khẩu và không volume; migration áp tay.
+
+### I2. Mở file kiểm lại trước ngày bảo vệ
 
 | Câu hội đồng có thể hỏi | File cần đọc |
 |---|---|
-| Nhập kho từ Excel có "tất cả hoặc không" (Q229) | `service/impl/inventory/StockImportService.java` |
-| Báo cáo có trừ hoàn tiền theo nhân viên thế nào (Q244) | `repository/report`, `service/impl/report/ReportServiceImpl.java` |
-| Xem chat của ADMIN có ghi nhật ký truy cập (Q261) | `controller/chat/AdminChatController.java`, `AuditLogFilter` |
-| Phiếu chuyển kho quá hạn có nhắc (Q227) | tìm `@Scheduled` (hiện chỉ có `StockAlertJob`, `WishlistPriceAlertJob`) |
-| Cách khôi phục khi mất ADMIN (Q265) | tài liệu vận hành, `database/` |
-
-Các câu đã **kiểm trong mã**: ADMIN chỉ đọc khi xử lý đơn (`ADMIN_READ_ONLY`); khoá đơn và luồng `canMoveTo`; các việc chạy khi xác nhận, giao, huỷ (Q211); hoa hồng ghi lúc giao cho người xác nhận (Q243); doanh thu theo `delivered_at` và hoàn tiền theo `completed_at` (Q241); không tắt / xoá / hạ ADMIN cuối (Q236); quản lý chỉ tuyển STAFF (Q234).
+| Cấu trúc bảng, ràng buộc, chỉ mục (D) | `database/techshopping.sql`, `database/migrations/` |
+| Khoá Redis, TTL (E) | `security/RefreshTokenService`, `cache/ReadCache`, `service/auth/LoginAttemptLimiter`, `AuthRequestRateLimiter`, `PasswordResetService`, `service/mail/MailRateLimiter`, `application.yml` (`app.cache`, `app.auth.rate-limit`) |
+| Nhập kho Excel có "tất cả hoặc không" (Q24, C8) | `service/impl/inventory/StockImportService.java` |
+| Hoa hồng ghi lúc nào, cho ai (Q30) | `service/impl/order/SalesRecorder.java` |
+| Tìm kiếm khớp những trường nào (Q50) | `repository/product/ProductFilterSpecifications.java` |
+| Cột `stock_quantity` cũ còn dùng không (Q39) | entity `ProductVariant`, `Product` |
+| `support_tickets` không có mã dùng (D3) | `grep -ri support_tickets backend/` (đã kiểm: không có kết quả) |
+| Tác vụ nền | tìm `@Scheduled` (hiện `StockAlertJob`, `WishlistPriceAlertJob`) |
