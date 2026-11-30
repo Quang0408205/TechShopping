@@ -1,9 +1,9 @@
 {
-  "evaluatedAt": "2026-11-29T17:02:35",
+  "evaluatedAt": "2026-11-30T11:44:30",
   "split": {
-    "trainEvents": 16429,
+    "trainEvents": 16430,
     "validationEvents": 2456,
-    "testEvents": 5713,
+    "testEvents": 5714,
     "trainOrders": 2203,
     "validationOrders": 308,
     "testOrders": 614,
@@ -16,9 +16,16 @@
     }
   },
   "selectionMetric": "NDCG@4 for Similar/Up-sell strong-interaction proxies; HitRate@4 for Cross-sell baskets",
-  "proxyLimitations": "Similar and Up-sell use future ADD_TO_CART/PURCHASE or PURCHASE events as relevance proxies, not recommendation impressions, acceptance, or causal conversion. Cross-sell uses other products in a held-out order. Cross-sell personalization blending is not tuned because this basket test does not evaluate user-specific acceptance.",
+  "proxyLimitations": "Similar and Up-sell use future ADD_TO_CART/PURCHASE or PURCHASE events as relevance proxies, not recommendation impressions, acceptance, or causal conversion. Cross-sell uses other products in a held-out order; its basket test does not measure user-specific acceptance. This test split has been inspected in prior evaluations, so treat results as comparative, not a pristine holdout.",
   "candidateValidation": {
     "similar": {
+      "cosine": {
+        "users": 126,
+        "precision": 0.0167,
+        "recall": 0.0668,
+        "ndcg": 0.0447,
+        "hitRate": 0.0668
+      },
       "{\"brand\": 0.1, \"price\": 0.25, \"specs\": 0.65}": {
         "users": 126,
         "precision": 0.0197,
@@ -86,28 +93,21 @@
       },
       "0.5": {
         "users": 10,
-        "precision": 0.0333,
-        "recall": 0.1333,
-        "ndcg": 0.1144,
-        "hitRate": 0.1333
+        "precision": 0.025,
+        "recall": 0.1,
+        "ndcg": 0.1,
+        "hitRate": 0.1
       }
     },
     "crossSell": {
-      "current": {
+      "legacy_weighted": {
         "users": 58,
         "precision": 0.0,
         "recall": 0.0,
         "ndcg": 0.0,
         "hitRate": 0.0
       },
-      "confidence_emphasis": {
-        "users": 58,
-        "precision": 0.0,
-        "recall": 0.0,
-        "ndcg": 0.0,
-        "hitRate": 0.0
-      },
-      "lift_emphasis": {
+      "association_rules": {
         "users": 58,
         "precision": 0.0,
         "recall": 0.0,
@@ -132,22 +132,17 @@
   },
   "selected": {
     "similar": {
-      "price": 0.15,
-      "specs": 0.75,
-      "brand": 0.1
+      "method": "weighted",
+      "weights": {
+        "price": 0.15,
+        "specs": 0.75,
+        "brand": 0.1
+      }
     },
     "upsell": 0.5,
     "crossSell": {
-      "name": "current",
-      "scoring": {
-        "co_purchase_base": 0.45,
-        "co_buyer_base": 0.25,
-        "confidence_weight": 0.25,
-        "lift_weight": 0.1,
-        "lift_scale": 5.0,
-        "declared_relation_weight": 1.0,
-        "personal_weight": 0.4
-      },
+      "name": "association_rules",
+      "legacy_scoring": null,
       "min_pairs": 2,
       "min_confidence": 0.05,
       "min_buyers": 2
@@ -164,17 +159,17 @@
       },
       "current": {
         "users": 260,
-        "precision": 0.0227,
-        "recall": 0.0855,
-        "ndcg": 0.061,
-        "hitRate": 0.0909
+        "precision": 0.0213,
+        "recall": 0.08,
+        "ndcg": 0.0548,
+        "hitRate": 0.0852
       },
       "comparisonSelectedMinusCurrent": {
         "users": 260,
-        "difference": -0.0017,
+        "difference": 0.0044,
         "ci95": [
-          -0.0055,
-          0.0007
+          -0.0116,
+          0.0217
         ],
         "supported": false
       },
@@ -190,16 +185,16 @@
       },
       "current": {
         "users": 33,
-        "precision": 0.0152,
-        "recall": 0.0455,
-        "ndcg": 0.0271,
-        "hitRate": 0.0606
+        "precision": 0.0076,
+        "recall": 0.0303,
+        "ndcg": 0.0191,
+        "hitRate": 0.0303
       },
       "comparisonSelectedMinusCurrent": {
         "users": 33,
-        "difference": 0.0223,
+        "difference": 0.0303,
         "ci95": [
-          -0.024,
+          0.0,
           0.0909
         ],
         "supported": false
@@ -252,7 +247,7 @@
   "recommendation": {
     "similar": "candidate does not show a positive paired 95% CI; keep current production defaults",
     "upsell": "candidate does not show a positive paired 95% CI; keep current production defaults",
-    "crossSell": "candidate does not show a positive paired 95% CI; keep current production defaults"
+    "crossSell": "Standard confidence/lift ranking retained for interpretability; this test does not establish a performance improvement"
   },
-  "seconds": 627.2
+  "seconds": 680.9
 }

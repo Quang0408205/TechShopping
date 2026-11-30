@@ -5,6 +5,7 @@ import json
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -26,20 +27,17 @@ UPSELL_DELTAS = (0.10, 0.20, config.UPSELL_DELTA, 0.40, 0.50)
 @dataclasses.dataclass(frozen=True)
 class CrossSellVariant:
     name: str
-    scoring: engine.CrossSellScoring
+    legacy_scoring: engine.LegacyCrossSellScoring | None
     min_pairs: int = 2
     min_confidence: float = 0.05
     min_buyers: int = 2
 
 
 CROSS_SELL_VARIANTS = (
-    CrossSellVariant("current", engine.CrossSellScoring()),
-    CrossSellVariant("confidence_emphasis", engine.CrossSellScoring(
-        co_purchase_base=0.40, co_buyer_base=0.20, confidence_weight=0.35, lift_weight=0.05)),
-    CrossSellVariant("lift_emphasis", engine.CrossSellScoring(
-        co_purchase_base=0.40, co_buyer_base=0.20, confidence_weight=0.15, lift_weight=0.25)),
-    CrossSellVariant("stronger_support", engine.CrossSellScoring(), min_pairs=3, min_buyers=3),
-    CrossSellVariant("lower_confidence_floor", engine.CrossSellScoring(), min_confidence=0.02),
+    CrossSellVariant("legacy_weighted", engine.LegacyCrossSellScoring()),
+    CrossSellVariant("association_rules", None),
+    CrossSellVariant("stronger_support", None, min_pairs=3, min_buyers=3),
+    CrossSellVariant("lower_confidence_floor", None, min_confidence=0.02),
 )
 
 
@@ -65,7 +63,8 @@ def _user_query_scores(rows: list[tuple[int, dict]]) -> dict[int, dict]:
 
 
 def _proxy_scores(session: evaluation.Session, source: pd.DataFrame, judge: pd.DataFrame,
-                  strategy: str, parameter) -> dict[int, dict]:
+                  strategy: str, parameter,
+                  similar_method: Literal["weighted", "cosine"] = "weighted") -> dict[int, dict]:
     """Strong-interaction proxy: rank future, previously unseen products after a training interaction."""
     if source.empty or judge.empty or not session.valid_count:
         return {}
@@ -93,7 +92,7 @@ def _proxy_scores(session: evaluation.Session, source: pd.DataFrame, judge: pd.D
                 if anchor not in similar_cache:
                     similar_cache[anchor] = [
                         item.product_id for item in session.rec.similar(
-                            anchor, session.valid_count, weights=parameter
+                            anchor, session.valid_count, weights=parameter, method=similar_method
                         )
                     ]
                 available = [pid for pid in similar_cache[anchor] if pid not in seen]
@@ -162,7 +161,7 @@ def _cross_scores(session: evaluation.Session, train_baskets: pd.DataFrame,
                 recommended = [pid for pid in popular if pid != product_id][:TOP_N]
             else:
                 recommended = [item.product_id for item in recommender.cross_sell(
-                    product_id, None, TOP_N, variant.scoring
+                    product_id, None, TOP_N, legacy_scoring=variant.legacy_scoring
                 )]
             rows.append((user_id, evaluation.metrics(recommended, relevant, TOP_N)))
     return _user_query_scores(rows)
@@ -197,8 +196,11 @@ def _test_selected(kind: str, session: evaluation.Session, learn: pd.DataFrame, 
                    train_baskets: pd.DataFrame, test_baskets: pd.DataFrame, selected, bootstrap: int,
                    seed: int) -> dict:
     if kind == "similar":
-        chosen = _proxy_scores(session, learn, test, kind, selected)
-        baseline = _proxy_scores(session, learn, test, kind, engine.SimilarWeights())
+        method, weights = selected
+        chosen = _proxy_scores(session, learn, test, kind, weights, similar_method=method)
+        baseline = _proxy_scores(
+            session, learn, test, kind, engine.SimilarWeights(), similar_method="cosine"
+        )
         metric = "ndcg"
     elif kind == "upsell":
         chosen = _proxy_scores(session, learn, test, kind, selected)
@@ -206,7 +208,7 @@ def _test_selected(kind: str, session: evaluation.Session, learn: pd.DataFrame, 
         metric = "ndcg"
     else:
         chosen = _cross_scores(session, train_baskets, test_baskets, learn, selected)
-        current = next(variant for variant in CROSS_SELL_VARIANTS if variant.name == "current")
+        current = next(variant for variant in CROSS_SELL_VARIANTS if variant.name == "legacy_weighted")
         baseline = _cross_scores(session, train_baskets, test_baskets, learn, current)
         popular = _cross_scores(session, train_baskets, test_baskets, learn, None)
         metric = "hitRate"
@@ -224,7 +226,7 @@ def _test_selected(kind: str, session: evaluation.Session, learn: pd.DataFrame, 
 
 def evaluate(train_ratio: float = 0.7, validation_ratio: float = 0.1,
              bootstrap: int = 1000, seed: int = 42) -> dict:
-    """Select heuristic settings on validation, compare once on the untouched chronological test split."""
+    """Select scoring settings on validation and compare on the chronological test split."""
     if train_ratio <= 0 or validation_ratio <= 0 or train_ratio + validation_ratio >= 1:
         raise ValueError("Train and validation ratios must be positive and sum to less than 1.")
     started = datetime.now()
@@ -244,14 +246,27 @@ def evaluate(train_ratio: float = 0.7, validation_ratio: float = 0.1,
     validation_session = evaluation.Session(train, params, train_baskets)
     test_session = evaluation.Session(learn, params, pd.concat([train_baskets, validation_baskets]))
 
-    similar_validation = {
-        weights: _proxy_scores(validation_session, train, validation, "similar", weights)
-        for weights in SIMILAR_WEIGHTS
+    similar_candidates = {
+        "cosine": ("cosine", engine.SimilarWeights()),
+        **{
+            json.dumps(dataclasses.asdict(weights), sort_keys=True): ("weighted", weights)
+            for weights in SIMILAR_WEIGHTS
+        },
     }
-    similar_selected = max(
-        SIMILAR_WEIGHTS,
-        key=lambda weights: (_summary(similar_validation[weights])["ndcg"], weights == engine.SimilarWeights()),
+    similar_validation = {
+        name: _proxy_scores(
+            validation_session, train, validation, "similar", weights, similar_method=method
+        )
+        for name, (method, weights) in similar_candidates.items()
+    }
+    similar_selected_name = max(
+        similar_candidates,
+        key=lambda name: (
+            _summary(similar_validation[name])["ndcg"],
+            name == "cosine",
+        ),
     )
+    similar_selected = similar_candidates[similar_selected_name]
     upsell_validation = {
         str(delta): _proxy_scores(validation_session, train, validation, "upsell", delta)
         for delta in UPSELL_DELTAS
@@ -267,11 +282,17 @@ def evaluate(train_ratio: float = 0.7, validation_ratio: float = 0.1,
     }
     cross_selected = max(
         CROSS_SELL_VARIANTS,
-        key=lambda variant: (_summary(cross_validation[variant.name])["hitRate"], variant.name == "current"),
+        key=lambda variant: (
+            _summary(cross_validation[variant.name])["hitRate"],
+            variant.name == "association_rules",
+        ),
     )
 
     selected = {
-        "similar": dataclasses.asdict(similar_selected),
+        "similar": (
+            {"method": "cosine"} if similar_selected[0] == "cosine"
+            else {"method": "weighted", "weights": dataclasses.asdict(similar_selected[1])}
+        ),
         "upsell": upsell_selected,
         "crossSell": dataclasses.asdict(cross_selected),
     }
@@ -296,21 +317,25 @@ def evaluate(train_ratio: float = 0.7, validation_ratio: float = 0.1,
         "proxyLimitations": (
             "Similar and Up-sell use future ADD_TO_CART/PURCHASE or PURCHASE events as relevance proxies, "
             "not recommendation impressions, acceptance, or causal conversion. Cross-sell uses other products "
-            "in a held-out order. Cross-sell personalization blending is not tuned because this basket test "
-            "does not evaluate user-specific acceptance."
+            "in a held-out order; its basket test does not measure user-specific acceptance. This test split "
+            "has been inspected in prior evaluations, so treat results as comparative, not a pristine holdout."
         ),
         "candidateValidation": {
-            "similar": {json.dumps(dataclasses.asdict(key), sort_keys=True): _summary(scores)
-                        for key, scores in similar_validation.items()},
+            "similar": {key: _summary(scores) for key, scores in similar_validation.items()},
             "upsell": {key: _summary(scores) for key, scores in upsell_validation.items()},
             "crossSell": {key: _summary(scores) for key, scores in cross_validation.items()},
         },
         "selected": selected,
         "test": test_results,
         "recommendation": {
-            name: ("candidate does not show a positive paired 95% CI; keep current production defaults"
-                  if not data["comparisonSelectedMinusCurrent"]["supported"]
-                  else "candidate improves the selected metric on this held-out sample; review before changing defaults")
+            name: (
+                "Standard confidence/lift ranking retained for interpretability; this test does not establish a "
+                "performance improvement"
+                if name == "crossSell" and cross_selected.legacy_scoring is None
+                else "candidate does not show a positive paired 95% CI; keep current production defaults"
+                if not data["comparisonSelectedMinusCurrent"]["supported"]
+                else "candidate improves the selected metric on this held-out sample; review before changing defaults"
+            )
             for name, data in test_results.items()
         },
         "seconds": round((datetime.now() - started).total_seconds(), 1),
@@ -342,7 +367,7 @@ def markdown(result: dict) -> str:
         lines += [
             "",
             f"Selected: `{result['selected'][name]}`.",
-            f"Untouched test selected/current: {heldout['selected']} / {heldout['current']}.",
+            f"Test selected/current: {heldout['selected']} / {heldout['current']}.",
             f"Paired difference ({heldout['metric']}): {comparison['difference']:+.4f}, "
             f"95% CI [{comparison['ci95'][0]:+.4f}, {comparison['ci95'][1]:+.4f}], "
             f"{comparison['users']} users; supported={comparison['supported']}.",

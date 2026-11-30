@@ -115,9 +115,7 @@ def test_cross_sell_uses_co_buyer_rules_with_their_reason():
     suggested = rec.cross_sell(1, None, 4)
     assert [r.product_id for r in suggested] == [2]
     assert suggested[0].reason == "Khách mua sản phẩm này cũng mua"
-    assert suggested[0].score == pytest.approx(
-        0.25 + 0.25 * 0.75 + 0.1 * np.log1p(2.5) / np.log(5)
-    )
+    assert suggested[0].score == pytest.approx(0.75)
 
 
 def test_cross_sell_accepts_scoring_variants_without_changing_the_default():
@@ -127,17 +125,15 @@ def test_cross_sell_accepts_scoring_variants_without_changing_the_default():
     rec = engine.Recommender(load_interactions=lambda user_id=None: interactions_frame([]))
     rec._model = model
 
-    custom = engine.CrossSellScoring(
+    custom = engine.LegacyCrossSellScoring(
         co_buyer_base=0.1, confidence_weight=0.5, lift_weight=0.2, lift_scale=3
     )
-    suggested = rec.cross_sell(1, None, 4, scoring=custom)
+    suggested = rec.cross_sell(1, None, 4, legacy_scoring=custom)
 
     assert suggested[0].score == pytest.approx(
         0.1 + 0.5 * 0.75 + 0.2
     )
-    assert rec.cross_sell(1, None, 4)[0].score == pytest.approx(
-        0.25 + 0.25 * 0.75 + 0.1 * np.log1p(2.5) / np.log(5)
-    )
+    assert rec.cross_sell(1, None, 4)[0].score == pytest.approx(0.75)
 
 
 def test_cross_sell_prefers_same_order_evidence_over_co_buyers():
@@ -151,7 +147,29 @@ def test_cross_sell_prefers_same_order_evidence_over_co_buyers():
     suggested = rec.cross_sell(1, None, 4)
 
     assert suggested[0].reason == "Thường được mua cùng sản phẩm này"
-    assert suggested[0].score == pytest.approx(0.45 + 0.25 * 0.75 + 0.1 * np.log1p(2.5) / np.log(5))
+    assert suggested[0].score == pytest.approx(0.75)
+
+
+def test_cross_sell_standard_ranking_uses_source_priority_confidence_and_lift():
+    model = hand_model()
+    model.co_purchase = {1: [(2, 0.7, 2.0)]}
+    model.co_buyers = {1: [(5, 0.95, 4.0), (2, 0.8, 3.0)]}
+    model.relations = pd.DataFrame(
+        [(1, 3, "ACCESSORY", 0.4)],
+        columns=["product_id", "related_product_id", "relation_type", "strength"],
+    )
+    rec = engine.Recommender(load_interactions=lambda user_id=None: interactions_frame([]))
+    rec._model = model
+
+    suggestions = rec.cross_sell(1, None, 4)
+
+    assert [item.product_id for item in suggestions] == [3, 2, 5]
+    assert [item.score for item in suggestions] == pytest.approx([0.4, 0.7, 0.95])
+    assert [item.reason for item in suggestions] == [
+        engine.ACCESSORY_REASON,
+        "Thường được mua cùng sản phẩm này",
+        "Khách mua sản phẩm này cũng mua",
+    ]
 
 
 def test_cross_sell_rules_drop_accessories_that_do_not_fit_the_device():
@@ -598,12 +616,27 @@ def test_similar_ranks_shared_specs_over_brand_and_price(toy_recommender):
     items.loc[6, ["ram_gb_raw", "storage_gb_raw"]] = [32, 1024]
     items.loc[7, ["ram_gb_raw", "storage_gb_raw"]] = [16, 512]
 
-    recs = toy_recommender.similar(5, n=2)
+    recs = toy_recommender.similar(5, n=2, method="weighted")
 
     assert [item.product_id for item in recs] == [7, 6]
     assert recs[0].score > recs[1].score
     assert recs[0].score < 0.99
     assert recs[0].reason.startswith("Thông số tương đồng: RAM, bộ nhớ")
+
+
+def test_similar_cosine_ranks_with_the_item_feature_vectors(toy_recommender):
+    model = toy_recommender.model
+    anchor = model.index[5]
+    same_category = model.items["category_id"].to_numpy() == model.items["category_id"].iloc[anchor]
+    candidates = np.flatnonzero(model.valid & same_category)
+    candidates = toy_recommender._same_accessory_kind(anchor, candidates[candidates != anchor])
+    expected_scores = model.vectors[candidates] @ model.vectors[anchor]
+    expected = toy_recommender._rank(candidates, expected_scores)[:2]
+
+    actual = toy_recommender.similar(5, n=2)
+
+    assert [item.product_id for item in actual] == [model.items.index[candidates[row]] for row in expected]
+    assert [item.score for item in actual] == pytest.approx([expected_scores[row] for row in expected])
 
 
 def test_similar_weights_are_configurable_and_validated(toy_recommender):
@@ -612,8 +645,12 @@ def test_similar_weights_are_configurable_and_validated(toy_recommender):
     items.loc[6, ["ram_gb_raw", "storage_gb_raw"]] = [32, 1024]
     items.loc[7, ["ram_gb_raw", "storage_gb_raw"]] = [16, 512]
 
-    specs_only = toy_recommender.similar(5, n=2, weights=engine.SimilarWeights(0, 1, 0))
-    price_only = toy_recommender.similar(5, n=2, weights=engine.SimilarWeights(1, 0, 0))
+    specs_only = toy_recommender.similar(
+        5, n=2, weights=engine.SimilarWeights(0, 1, 0), method="weighted"
+    )
+    price_only = toy_recommender.similar(
+        5, n=2, weights=engine.SimilarWeights(1, 0, 0), method="weighted"
+    )
 
     assert specs_only[0].product_id == 7
     assert [item.score for item in specs_only] != [item.score for item in price_only]
@@ -628,7 +665,7 @@ def test_similar_laptops_uses_cpu_and_gpu_to_discriminate_close_candidates(toy_r
     items.loc[7, ["cpu_specs", "gpu_specs"]] = ["AMD Ryzen 9 8940HX", "NVIDIA GeForce RTX 5060, 8 GB"]
     items.loc[7, ["brand", "price"]] = ["Lenovo", 39_000_000]
 
-    recs = toy_recommender.similar(5, n=2)
+    recs = toy_recommender.similar(5, n=2, method="weighted")
 
     assert recs[0].product_id == 7
     assert "CPU" in recs[0].reason and "GPU" in recs[0].reason
