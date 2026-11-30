@@ -12,6 +12,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import combinations
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -46,6 +47,8 @@ class Preferences:
 
 @dataclass(frozen=True)
 class SimilarWeights:
+    """Legacy weighted score, retained for offline comparison with cosine."""
+
     price: float = 0.25
     specs: float = 0.65
     brand: float = 0.10
@@ -57,7 +60,9 @@ class SimilarWeights:
 
 
 @dataclass(frozen=True)
-class CrossSellScoring:
+class LegacyCrossSellScoring:
+    """Legacy weighted blend, retained only to reproduce the previous offline baseline."""
+
     co_purchase_base: float = 0.45
     co_buyer_base: float = 0.25
     confidence_weight: float = 0.25
@@ -1259,7 +1264,8 @@ class Recommender:
     # ---------- sản phẩm tương tự (CBF giữa 2 sản phẩm) ----------
 
     def similar(self, product_id: int, n: int = 4,
-                weights: SimilarWeights = SimilarWeights()) -> list[Recommendation]:
+                weights: SimilarWeights = SimilarWeights(),
+                method: Literal["weighted", "cosine"] = "cosine") -> list[Recommendation]:
         m = self.model
         if product_id not in m.index:
             return []
@@ -1267,7 +1273,12 @@ class Recommender:
         same_category = m.items["category_id"].to_numpy() == m.items["category_id"].iloc[i]
         candidates = np.flatnonzero(m.valid & same_category)
         candidates = self._same_accessory_kind(i, candidates[candidates != i])
-        score = self._similar_scores(i, candidates, weights)
+        if method == "weighted":
+            score = self._similar_scores(i, candidates, weights)
+        elif method == "cosine":
+            score = m.vectors[candidates] @ m.vectors[i]
+        else:
+            raise ValueError(f"Unknown similarity method: {method}")
         order = self._rank(candidates, score)[:n]
         return [Recommendation(m.items.index[candidates[p]], score[p],
                                self._reason_similar(candidates[p], i)) for p in order]
@@ -1387,8 +1398,66 @@ class Recommender:
     # ---------- Cross-selling (3.5.6 b) ----------
 
     def cross_sell(self, product_id: int, user_id: int | None = None, n: int = 4,
-                   scoring: CrossSellScoring = CrossSellScoring()) -> list[Recommendation]:
-        """Blend compatible declared relations and behavior, discounting weaker cross-buyer evidence."""
+                   legacy_scoring: LegacyCrossSellScoring | None = None) -> list[Recommendation]:
+        """Rank compatible accessories by declared rules, then association confidence and lift."""
+        if legacy_scoring is None:
+            return self._cross_sell_association_rules(product_id, user_id, n)
+        return self._cross_sell_legacy(product_id, user_id, n, legacy_scoring)
+
+    def _cross_sell_association_rules(self, product_id: int, user_id: int | None,
+                                      n: int) -> list[Recommendation]:
+        m = self.model
+        if product_id not in m.index:
+            return []
+        relevance: dict[int, tuple[int, float, float, str]] = {}
+
+        def add(product: int, source_priority: int, confidence: float, lift: float, reason: str) -> None:
+            evidence = (source_priority, confidence, lift, reason)
+            if evidence[:3] > relevance.get(product, (0, 0.0, 0.0, ""))[:3]:
+                relevance[product] = evidence
+
+        rel = m.relations
+        declared = rel[(rel["product_id"] == product_id) & rel["relation_type"].isin(data.CROSS_SELL_RELATIONS)]
+        for row in declared.itertuples():
+            add(int(row.related_product_id), 3, float(row.strength), 0.0, ACCESSORY_REASON)
+        for j, confidence, lift in m.co_purchase.get(product_id, []):
+            add(j, 2, confidence, lift, "Thường được mua cùng sản phẩm này")
+        anchor_row = m.index[product_id]
+        anchor_is_accessory = (
+            "category" in m.items and m.items["category"].iloc[anchor_row] == ACCESSORY_CATEGORY
+        )
+        for j, confidence, lift in getattr(m, "co_buyers", {}).get(product_id, []):
+            if (anchor_is_accessory and j in m.index
+                    and m.items["category"].iloc[m.index[j]] != ACCESSORY_CATEGORY):
+                continue
+            add(j, 1, confidence, lift, "Khách mua sản phẩm này cũng mua")
+
+        pairs = [(m.index[j], confidence, source, lift, reason)
+                 for j, (source, confidence, lift, reason) in relevance.items()
+                 if j in m.index and m.valid[m.index[j]]
+                 and self._fits(m.index[product_id], m.index[j])]
+        if not pairs:
+            return []
+        candidates = np.array([p[0] for p in pairs])
+        source_priority = np.array([p[2] for p in pairs], dtype=float)
+        confidence = np.zeros(len(m.items))
+        lift = np.zeros(len(m.items))
+        for row, pair in zip(candidates, pairs):
+            confidence[row] = pair[1]
+            lift[row] = pair[3]
+        personal = self._personal_or_similar(user_id, None, candidates)
+        personal_prior = np.zeros(len(m.items))
+        if personal is not None:
+            personal_prior[candidates] = personal
+        order = self._rank(
+            candidates, source_priority,
+            prior=(confidence, lift, personal_prior, m.popularity),
+        )[:n]
+        return [Recommendation(m.items.index[candidates[p]], pairs[p][1], pairs[p][4]) for p in order]
+
+    def _cross_sell_legacy(self, product_id: int, user_id: int | None, n: int,
+                           scoring: LegacyCrossSellScoring) -> list[Recommendation]:
+        """Previous hand-weighted score, available only for offline comparison."""
         m = self.model
         if product_id not in m.index:
             return []
@@ -1414,18 +1483,17 @@ class Recommender:
                     and m.items["category"].iloc[m.index[j]] != ACCESSORY_CATEGORY):
                 continue
             lift_score = np.clip(np.log1p(max(lift, 1.0)) / np.log(scoring.lift_scale), 0, 1)
-            # "Khách mua A cũng mua B" là bằng chứng yếu hơn việc xuất hiện trong cùng một đơn.
             score = (scoring.co_buyer_base + scoring.confidence_weight * confidence
                      + scoring.lift_weight * lift_score)
             if score > relevance.get(j, (0, ""))[0]:
                 relevance[j] = (score, "Khách mua sản phẩm này cũng mua")
 
-        pairs = [(m.index[j], s, why) for j, (s, why) in relevance.items() if j in m.index and m.valid[m.index[j]]
-                 and self._fits(m.index[product_id], m.index[j])]
+        pairs = [(m.index[j], score, why) for j, (score, why) in relevance.items()
+                 if j in m.index and m.valid[m.index[j]] and self._fits(m.index[product_id], m.index[j])]
         if not pairs:
             return []
-        candidates = np.array([p[0] for p in pairs])
-        related = np.array([p[1] for p in pairs])
+        candidates = np.array([pair[0] for pair in pairs])
+        related = np.array([pair[1] for pair in pairs])
         personal = self._personal_or_similar(user_id, None, candidates)
         score = (related if personal is None else
                  (1 - scoring.personal_weight) * related + scoring.personal_weight * personal)
