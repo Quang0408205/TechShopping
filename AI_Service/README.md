@@ -248,8 +248,8 @@ AI_Service/
 
 ### 4.2. Xây đặc trưng (`features.py`)
 
-- **Điểm tương tác:** `r(u,i) = Σ_t w_t · log(1 + n(u,i,t)) · 0,5^(tuổi / h)`. Hàm log làm cho việc xem đi xem lại nhiều lần không lấn át được hành vi mua; hệ số `0,5^(tuổi / h)` giảm dần hành vi cũ (tuổi = số ngày từ lần gần nhất của hành vi đó, nửa đời h = 90 ngày chọn trên validation; `REC_HALF_LIFE_DAYS = 0` tắt).
-- **Lý do chọn trọng số w_t (xem 1, bấm 2, thích 3, thêm giỏ 4, mua 5):** xếp theo mức cam kết của khách: xem chỉ là lướt qua, bấm là chủ động chọn, thích là bày tỏ, thêm giỏ là ý định mua, mua là chắc chắn. Thang tuyến tính 1–5 giữ thứ tự đó mà không để một hành vi lấn át hẳn các hành vi còn lại.
+- **Điểm tương tác:** `r(u,i) = Σ_t w_t · log(1 + n(u,i,t)) · 0,5^(tuổi / h)`. Hàm log tạo lợi ích giảm dần khi lặp lại cùng hành vi, nhưng không đặt trần: đủ nhiều lượt xem vẫn có thể vượt điểm của một hành vi có trọng số cao hơn. Hệ số `0,5^(tuổi / h)` giảm dần hành vi cũ (tuổi = số ngày từ lần gần nhất của hành vi đó; `REC_HALF_LIFE_DAYS = 0` tắt). Cấu hình đang chạy dùng h = 90 ngày; lần validation mới nhất chọn 30 ngày, nhưng chưa có bằng chứng đủ chắc chắn để đổi mặc định (mục 9.1).
+- **Trọng số `w_t` (xem 1, bấm 2, thích 3, thêm giỏ 4, mua 5):** đây là prior nghiệp vụ theo mức cam kết, không phải các hệ số được một bài báo chuẩn hoá. `log(1+n)` và suy giảm theo half-life là các lựa chọn biến đổi tín hiệu; ALS phản hồi ngầm định không quy định duy nhất cách gán trọng số hành vi. Half-life đã được dò trên validation, nhưng các trọng số 1–5 chưa được dò riêng; cần trình bày chúng là thiết kế của dự án, không phải hằng số học thuật hay giá trị tối ưu đã chứng minh.
 - **Thông số kỹ thuật:** đọc `ram_gb`, `storage_gb`, `screen_inch`, `camera_mp` theo thứ tự tin cậy:
   1. tên sản phẩm (dữ liệu TGDĐ ghi sẵn, ví dụ `8GB/256GB` hoặc `(Core 5, 16GB, 512GB)`);
   2. bảng `product_specifications`;
@@ -356,7 +356,7 @@ k = 2 lượt) như bảng trên. API trả thêm `basis`: `BEHAVIOR` / `PREFERE
 |---|---|---|---|
 | **SIMILAR** | Cùng danh mục, đang bán; phụ kiện cùng loại (camera IP → camera IP, sạc → sạc), ốp lưng / kính cường lực cùng đời máy | Cosine giữa hai sản phẩm | "Cùng hãng Apple, cùng tầm giá" |
 | **UPSELL** | Cùng danh mục, giá cao hơn tối đa **δ = 30%**, **không kém hơn** ở thông số nào (RAM / bộ nhớ / camera), và **tốt hơn ít nhất 1 thông số** (từ 29/11/2026 hãng / dòng máy không còn là căn cứ nâng cấp; thông số chỉ một bên ghi thì không gợi ý; laptop còn phải so sánh được CPU và GPU, dữ liệu thiếu thì không gợi ý, nên chỉ 7% sản phẩm có gợi ý). Phụ kiện: **cùng loại** (sạc → sạc, tai nghe → tai nghe; `compat.accessory_kind`), ốp lưng / kính cường lực cùng đời máy. Đồng hồ thời trang (không có thông số) chỉ xét giá | Hybrid nếu khách có dữ liệu, ngược lại theo độ giống sản phẩm đang xem | "Nâng cấp camera 50MP, chỉ thêm 3.000.000đ" |
-| **CROSS_SELL** | Quan hệ `ACCESSORY / COMPATIBLE / BOUGHT_TOGETHER` trong `product_relations` + cặp mua **cùng đơn** có **lift > 1** + **"khách mua A cũng mua B"** (đếm theo khách trên toàn lịch sử thêm giỏ / mua, B khác danh mục với A, ít nhất 2 khách chung, lift > 1; `_co_buyers`); cặp từ luật phải qua `compat.compatible` (phụ kiện vừa máy, thiết bị cùng hãng; đang xem phụ kiện thì xét chiều máy → phụ kiện: tai nghe → điện thoại được, camera IP → điện thoại thì không) | 0.6 × mức liên quan + 0.4 × Hybrid (khi đã đăng nhập); mức liên quan: phụ kiện = strength, cùng đơn = 0,5 + 0,5·confidence, cùng khách = 0,4 + 0,5·confidence | "Phụ kiện phù hợp với sản phẩm này" / "Thường được mua cùng sản phẩm này" / "Khách mua sản phẩm này cũng mua" |
+| **CROSS_SELL** | Quan hệ `ACCESSORY / COMPATIBLE / BOUGHT_TOGETHER` trong `product_relations` + cặp mua **cùng đơn** có **lift > 1** + **"khách mua A cũng mua B"** (đếm theo khách trên toàn lịch sử thêm giỏ / mua, B khác danh mục với A, ít nhất 2 khách chung, lift > 1; `_co_buyers`); cặp từ luật phải qua `compat.compatible` (`_fits`) | Ưu tiên quan hệ khai báo, sau đó luật cùng đơn, rồi luật cùng khách; trong mỗi nhóm xếp theo confidence rồi lift. Độ phù hợp cá nhân chỉ phân xử khi bằng chứng bằng nhau, sau đó đến độ phổ biến và độ mới. Không cộng các điểm bằng trọng số tuyến tính. | "Phụ kiện phù hợp với sản phẩm này" / "Thường được mua cùng sản phẩm này" / "Khách mua sản phẩm này cũng mua" |
 
 Đơn hàng hiện còn ít nên chưa tính được "mua chung" đáng tin. Vì vậy `build_relations.py` tạo **6.191 quan hệ phụ kiện** theo quy tắc:
 
@@ -1288,6 +1288,10 @@ Phần này giúp hiểu **mọi công thức trong hệ thống AI**: mỗi cô
 | 11 | Reciprocal Rank Fusion `1/(60+hạng_vector) + w/(60+hạng_từ_khoá)` | `rag.py` | 5.2 | E |
 | 12 | Hit@K, Recall@K, MRR của tìm kiếm | `eval_retrieval.py` | 9.5 | C |
 | 13 | Function Calling, vòng lặp tối đa 6 lượt, giám khảo LLM | `agent.py`, `tools.py`, `eval_chatbot.py` | 5.3, 5.4, 9.4 | F |
+
+**Căn cứ học thuật và giới hạn áp dụng:** implicit-feedback ALS: [Hu, Koren & Volinsky (2008)](https://doi.org/10.1109/ICDM.2008.22); content-based recommendation: [Pazzani & Billsus (2007)](https://doi.org/10.1007/978-3-540-72079-9_10); weighted hybrid: [Burke (2002)](https://doi.org/10.1023/A:1021240730564); MMR: [Carbonell & Goldstein (1998)](https://doi.org/10.1145/290941.291025); association rules: [Agrawal, Imieliński & Swami (1993)](https://doi.org/10.1145/170035.170072); item-to-item recommendation: [Linden, Smith & York (2003)](https://doi.org/10.1109/MIC.2003.1167344). Các nguồn này là căn cứ cho **họ phương pháp**, không chứng minh các giá trị riêng của dự án.
+
+Các trọng số hành vi `w_t`, phép biến đổi `log(1+n)`, half-life, vector đặc trưng, `α`, `λ` của MMR và ngưỡng cold-start `k` là lựa chọn triển khai / siêu tham số; chúng không có một giá trị phổ quát được các nguồn trên quy định. Các hệ số hành vi 1–5 chưa được dò riêng trên validation. Với các tham số đã được so sánh, mặc định được giữ khi kết quả đánh giá chưa cho thấy lợi ích đủ chắc chắn của việc đổi; riêng các hệ số hành vi vẫn là heuristic chưa được benchmark riêng. Xem giới hạn dữ liệu mô phỏng và các lần đo ở mục 9.1.
 
 ### 13.2. Video nên xem (theo thứ tự nên học)
 
